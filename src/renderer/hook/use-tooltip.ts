@@ -1,0 +1,136 @@
+/** 工作台共用一个气泡，长列表只声明提示内容。弹窗中的提示挂在当前弹窗内。 */
+import { onBeforeUnmount, onMounted } from 'vue'
+import { menu } from '@/renderer/tool/menu'
+
+const getAnchor = (target: EventTarget | null) =>
+  target instanceof Element ? target.closest<HTMLElement>('[data-tip]') : null
+
+/** 根据实际大小翻转箭头，避免遮挡当前控件或贴着窗口边缘。 */
+const position = (tip: HTMLElement, anchor: HTMLElement) => {
+  // 紧邻的配置图标共用右侧空位，小窗口回退到上下方时也不拦截其他行。
+  const group = anchor.closest('[data-tips="group-right"]')
+  const target = (group ?? anchor).getBoundingClientRect()
+  tip.style.pointerEvents = group ? 'none' : ''
+  const margin = 12
+  const gap = 8
+  const { width, height } = tip.getBoundingClientRect()
+  const right =
+    Boolean(group || anchor.closest('[data-tips="right"]')) &&
+    target.right + gap + width + margin <= innerWidth
+  tip.classList.toggle('is-right', right)
+  if (right) {
+    const center = target.top + target.height / 2
+    const top = Math.max(margin, Math.min(center - height / 2, innerHeight - margin - height))
+    tip.classList.remove('is-below')
+    tip.style.left = Math.round(target.right + gap) + 'px'
+    tip.style.top = Math.round(top) + 'px'
+    tip.style.setProperty('--pointer', Math.round(center - top) + 'px')
+    return
+  }
+  const center = target.left + target.width / 2
+  const left = Math.max(margin, Math.min(center - width / 2, innerWidth - margin - width))
+  const below = target.top < height + gap + margin
+  const top = below ? target.bottom + gap : target.top - height - gap
+
+  tip.classList.toggle('is-below', below)
+  tip.style.left = Math.round(left) + 'px'
+  tip.style.top = Math.round(top) + 'px'
+  tip.style.setProperty('--pointer', Math.round(center - left) + 'px')
+}
+
+const useTooltip = () => {
+  const events = new AbortController()
+  const bubble = document.createElement('span')
+  const description = document.createElement('span')
+  bubble.className = 'component--tooltip-bubble'
+  bubble.role = 'tooltip'
+  bubble.popover = 'hint'
+  description.className = 'description'
+  bubble.append(description)
+  let anchor: HTMLElement | null = null
+  let timer: number | undefined
+
+  const close = () => {
+    window.clearTimeout(timer)
+    if (!anchor) return
+    anchor = null
+    observer.disconnect()
+    bubble.remove()
+  }
+
+  const update = () => {
+    if (!anchor?.offsetWidth || !anchor.dataset.tip) return close()
+    description.textContent = anchor.dataset.tip
+    position(bubble, anchor)
+  }
+
+  const observer = new ResizeObserver(update)
+  const open = (next: HTMLElement) => {
+    if (!next.offsetWidth || !next.dataset.tip) return close()
+    close()
+    anchor = next
+    const container = next.closest('dialog[open]') ?? document.body
+    container.append(bubble)
+    bubble.showPopover()
+    update()
+    observer.observe(next)
+  }
+
+  const isInside = (target: EventTarget | null) =>
+    target instanceof Node && (anchor?.contains(target) || bubble.contains(target))
+
+  const handleOver = (event: MouseEvent) => {
+    if (menu.value) return
+    if (isInside(event.target)) return
+    const next = getAnchor(event.target)
+    if (!next?.dataset.tip || next === getAnchor(event.relatedTarget)) return
+    close()
+    timer = window.setTimeout(() => open(next), 260)
+  }
+
+  const handleOut = (event: MouseEvent) => {
+    if (isInside(event.relatedTarget)) return
+    const previous = getAnchor(event.target)
+    if (previous && previous === getAnchor(event.relatedTarget)) return
+    if (previous || isInside(event.target)) close()
+  }
+
+  const handleFocus = (event: FocusEvent) => {
+    const next = getAnchor(event.target)
+    if (next && event.target instanceof HTMLElement && event.target.matches(':focus-visible')) open(next)
+    else close()
+  }
+
+  const handleClick = (event: MouseEvent) => {
+    if (event.target instanceof Node && bubble.contains(event.target)) return
+    const next = getAnchor(event.target)
+    if (next?.hasAttribute('data-help')) open(next)
+    else close()
+  }
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && anchor) event.preventDefault()
+    close()
+  }
+
+  onMounted(() => {
+    const options = { capture: true, signal: events.signal }
+    document.addEventListener('contextmenu', close, options)
+    document.addEventListener('mouseover', handleOver, options)
+    document.addEventListener('mouseout', handleOut, options)
+    document.addEventListener('focusin', handleFocus, options)
+    document.addEventListener('focusout', close, options)
+    document.addEventListener('click', handleClick, options)
+    window.addEventListener('keydown', handleKeyDown, options)
+    window.addEventListener('scroll', close, options)
+    window.addEventListener('resize', close, options)
+    window.addEventListener('blur', close, { signal: events.signal })
+  })
+
+  onBeforeUnmount(() => {
+    close()
+    events.abort()
+  })
+}
+
+export { useTooltip }

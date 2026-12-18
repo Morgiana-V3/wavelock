@@ -1,0 +1,182 @@
+// 保留浏览器的表单语义和键盘行为，只调整工作台明确标注的控件。
+.form--select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  white-space: nowrap;
+  appearance: base-select;
+
+  &::picker-icon {
+    align-self: center;
+    flex-shrink: 0;
+    width: 7px;
+    height: 7px;
+    margin: -3px 3px 0;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    color: var(--muted);
+    content: '';
+    transform: rotate(45deg);
+    transition: transform var(--speed);
+  }
+
+  &:open::picker-icon {
+    margin-top: 3px;
+    transform: rotate(225deg);
+  }
+
+  &::picker(select) {
+    min-width: max(anchor-size(width), 136px);
+    max-width: min(420px, 80vw);
+    max-height: min(340px, 65vh);
+    padding: 5px;
+    margin-block: 5px;
+    overflow: auto;
+    border: var(--hairline);
+    border-radius: 12px;
+    background: var(--paper);
+    box-shadow: var(--menu-shadow);
+    font: 13px/20px var(--body);
+    color: var(--ink);
+    appearance: base-select;
+  }
+
+  .group {
+    padding: 3px 0;
+    font: 500 12px/21px var(--body);
+    color: var(--muted);
+
+    & + .group {
+      padding-top: 6px;
+      margin-top: 3px;
+      border-top: var(--hairline);
+    }
+  }
+
+  .option {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 32px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    background: var(--paper);
+    font: 13px/20px var(--body);
+    color: var(--ink);
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+
+    &::checkmark {
+      content: '';
+      order: 1;
+      flex-shrink: 0;
+      width: 6px;
+      height: 11px;
+      margin: -3px 4px 0 auto;
+      border-right: 1.5px solid var(--ink);
+      border-bottom: 1.5px solid var(--ink);
+      transform: rotate(45deg);
+    }
+
+    &:checked {
+      font-weight: 500;
+    }
+
+    &:hover:enabled,
+    &:focus-visible {
+      outline: none;
+      background: var(--soft);
+    }
+
+    &:disabled {
+      color: var(--subtle);
+      opacity: 0.65;
+      cursor: default;
+    }
+  }
+}
+
+.form--checkbox {
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid #c2c2c5;
+  border-radius: 4px;
+  background: var(--paper);
+  cursor: pointer;
+  appearance: none;
+  transition:
+    background var(--speed),
+    border-color var(--speed);
+
+  &::after {
+    content: '';
+    width: 5px;
+    height: 9px;
+    margin-top: -2px;
+    border-right: 1.6px solid var(--paper);
+    border-bottom: 1.6px solid var(--paper);
+    transform: rotate(45deg) scale(0);
+    transition: transform var(--speed);
+  }
+
+  &:hover:enabled {
+    border-color: var(--ink);
+  }
+
+  &:checked {
+    border-color: var(--ink);
+    background: var(--ink);
+
+    &::after {
+      transform: rotate(45deg);
+    }
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+.form--summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  border-radius: 4px;
+  list-style: none;
+  cursor: pointer;
+
+  &::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    margin: 0 2px 0 1px;
+    border-top: 1.5px solid currentColor;
+    border-right: 1.5px solid currentColor;
+    transform: rotate(45deg);
+    transition: transform var(--speed);
+  }
+
+  &:hover {
+    color: var(--ink);
+  }
+
+  [open] > &::before {
+    transform: rotate(135deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .form--checkbox {
+    appearance: auto;
+  }
+}

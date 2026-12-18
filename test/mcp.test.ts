@@ -1,0 +1,294 @@
+/** MCP 参数边界、转发动作与授权生命周期。所有调用都使用临时实例，不访问用户配置。 */
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createConnection } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it, expect, vi } from 'vitest'
+import { createEngine } from '@/main/module/engine'
+import { projectRows } from '@/main/module/rule/projection'
+import { createAgent } from '@/main/module/mcp'
+import { prepareCommand } from '@/main/module/mcp/command'
+import { query } from '@/main/module/mcp/query'
+import type { Workbench } from '@/main/module/workbench'
+import { tools, type AgentTask } from '@/module/mcp'
+import { pipeAddress, readFrame, sessionSchema } from '@/module/mcp/pipe'
+import type { Snapshot } from '@/module/workbench'
+import { clientConfig } from '@/renderer/tool/mcp'
+
+const fixture = () => {
+  const engine = createEngine()
+  const text =
+    '## 保留备注\napp.test/ 127.0.0.1:8080 enable://proxyHost excludeFilter://*/shared/*\n# api.test 192.0.2.1\n'
+  const preview = async (value: string) => projectRows(engine.project(value))
+  const state: Snapshot = {
+    target: null,
+    isPaused: false,
+    isMaximized: false,
+    recent: [],
+    addresses: [],
+    mobile: null,
+    profiles: [],
+    activeId: randomUUID(),
+    proxy: { isRunning: true, port: 8899, isRecordingAll: false, system: null, extension: null },
+    ruleRevision: 2,
+    ruleText: text,
+    rules: projectRows(engine.project(text)),
+    requests: [],
+    notice: '',
+    responseEdits: [],
+    https: {
+      isDamaged: false,
+      certificate: {
+        name: 'test',
+        fingerprint: 'verified',
+        isLegacy: false,
+        expiresAt: Date.now() + 60000,
+        isTrusted: true,
+        sites: []
+      },
+      activeSites: [],
+      manualSites: [],
+      selectedSites: [],
+      followsRules: false,
+      isEnabled: false,
+      warning: '',
+      connections: 0,
+      preview: null,
+      startedAt: null
+    }
+  }
+  const workbench: Workbench = {
+    run: vi.fn(async () => undefined),
+    snapshot: () => state,
+    inspect: engine.inspect,
+    preview,
+    detail: async () => ({ requestHeaders: {}, responseHeaders: {}, requestBody: '', responseBody: '' }),
+    schedule: () => undefined,
+    dispose: () => engine.close(),
+    releaseSystem: () => undefined
+  }
+  const version = { profileId: state.activeId, revision: state.ruleRevision }
+  return { workbench, state, text, version }
+}
+
+describe('WAVELOCK MCP', () => {
+  it('只公开指定的工作台操作并限制文件名、证书参数和响应字段', () => {
+    expect(tools.navigate.inputSchema.safeParse({ panel: 'agent' }).success).toBe(false)
+    expect(tools.status.inputSchema.safeParse({ kind: 'window' }).success).toBe(false)
+    expect(
+      tools.export.inputSchema.safeParse({ content: 'rules', folder: 'desktop', name: '../private' }).success
+    ).toBe(false)
+    expect(tools.https_set.inputSchema.safeParse({ enabled: true, clientTrust: true }).success).toBe(false)
+    expect(
+      tools.response_save.inputSchema.safeParse({
+        id: randomUUID(),
+        fields: [{ path: ['token'], value: 'a' }]
+      }).success
+    ).toBe(false)
+    for (const name of [
+      'requests_clear',
+      'system_proxy',
+      'https_set',
+      'certificate',
+      'mobile_start',
+      'export',
+      'profile_delete',
+      'rule_delete'
+    ] as const)
+      expect(tools[name].access).toBe('confirm')
+  })
+  it('只替换选中行，拒绝过期版本和未完成的指令', async () => {
+    const { workbench, state, text, version } = fixture()
+    const edit = (value: string, revision = version.revision) =>
+      prepareCommand(workbench, state, {
+        name: 'rules_write',
+        input: { ...version, revision, mode: 'replaceRule', text: value, id: state.rules[0].id }
+      })
+    const rule = 'app.test 127.0.0.1:9000'
+    expect(await edit(rule)).toMatchObject({
+      kind: 'editRules',
+      text: text.replace(text.split('\n')[1], rule)
+    })
+    await expect(edit(rule, 1)).rejects.toMatchObject({ code: 'STALE_RULES' })
+    await expect(edit('app.test')).rejects.toMatchObject({ code: 'INVALID_RULES' })
+    await expect(edit('app.test unsupported://abc')).rejects.toMatchObject({ code: 'INVALID_RULES' })
+    expect(
+      await prepareCommand(workbench, state, {
+        name: 'rule_enabled',
+        input: { ...version, id: state.rules[0].id, enabled: true }
+      })
+    ).toBeUndefined()
+  })
+  it('不向普通摘要传递请求头值、正文、查询密钥和配对二维码', async () => {
+    const { workbench, state } = fixture()
+    state.rules = await workbench.preview(
+      'app.test/a?token=example-secret reqHeaders://(example-secret) resBody://(example-secret)'
+    )
+    state.mobile = { qr: 'example-secret', origin: 'http://127.0.0.1', isPaired: false }
+    for (const name of ['mobile_status', 'rules', 'status'] as const) {
+      const output = await query(workbench, { name, input: {} })
+      expect(JSON.stringify(output)).not.toContain('example-secret')
+    }
+  })
+  it('请求详情按指定方向读取，图片只在桌面端预览', async () => {
+    const { workbench } = fixture()
+    const detail = vi.fn(async () => ({
+      requestHeaders: {},
+      responseHeaders: {},
+      requestBody: '',
+      responseBody: '图片预览仅在工作台显示',
+      responsePreview: { image: 'data:image/png;base64,private-content' }
+    }))
+    workbench.detail = detail
+    const id = 'local-request'
+    const first = await query(workbench, { name: 'request_detail', input: { id } })
+    expect(detail).toHaveBeenCalledWith(id, 'none')
+    expect(first).not.toHaveProperty('responsePreview')
+    const second = await query(workbench, { name: 'request_detail', input: { id, body: 'response' } })
+    expect(detail).toHaveBeenCalledWith(id, 'response')
+    expect(JSON.stringify(second)).not.toContain('private-content')
+  })
+  it('请求详情分段续读时不拆开代理对，导航可指定响应标签', async () => {
+    const { workbench } = fixture()
+    const id = randomUUID()
+    workbench.detail = async () => ({
+      requestHeaders: {},
+      requestBody: '',
+      responseHeaders: {},
+      responseBody: 'AB🌊末段'
+    })
+    const read = (offset: number) =>
+      query(workbench, { name: 'request_detail', input: { id, body: 'response', offset, maxChars: 3 } })
+    expect(await read(0)).toMatchObject({ responseBody: { text: 'AB', truncated: true, nextOffset: 2 } })
+    expect(await read(2)).toMatchObject({ responseBody: { text: '🌊末', truncated: true, nextOffset: 5 } })
+    expect(await read(5)).toMatchObject({ responseBody: { text: '段', truncated: false } })
+    expect(tools.request_detail.inputSchema.safeParse({ id, offset: -1 }).success).toBe(false)
+    expect(
+      tools.navigate.inputSchema.safeParse({
+        panel: 'network',
+        requestId: id,
+        detailTab: 'response',
+        expanded: true
+      }).success
+    ).toBe(true)
+  })
+  it('HTTPS 复用工作台站点校验，证书指纹不一致时拒绝变更', async () => {
+    const { workbench, state } = fixture()
+    const input = { enabled: true, sites: ['api.test'], followRules: false, project: 'http://localhost:5173' }
+    expect(await prepareCommand(workbench, state, { name: 'https_set', input })).toMatchObject({
+      kind: 'https',
+      operation: {
+        kind: 'enableHttps',
+        fingerprint: 'verified',
+        clientTrust: false,
+        sites: ['https://127.0.0.1', 'https://api.test'],
+        project: 'http://localhost:5173/'
+      }
+    })
+    await expect(
+      prepareCommand(workbench, state, {
+        name: 'certificate',
+        input: { action: 'removeTrust', fingerprint: 'old' }
+      })
+    ).rejects.toMatchObject({ code: 'STALE_CERTIFICATE' })
+    await expect(
+      prepareCommand(workbench, state, {
+        name: 'https_set',
+        input: { ...input, project: 'http://other.test' }
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_PROJECT' })
+  })
+  it('拒绝错误密钥和未知工具，撤权后迟到的同意不能执行操作', async () => {
+    const { workbench } = fixture()
+    const dir = await mkdtemp(join(tmpdir(), 'wavelock-session-'))
+    const path = join(dir, 'session.json')
+    let reply!: (task: AgentTask) => void
+    const task = new Promise<AgentTask>((resolve) => {
+      reply = resolve
+    })
+    const agent = createAgent({
+      workbench,
+      path,
+      config: { command: 'node', args: [] },
+      sync: () => undefined,
+      send: (event) => {
+        if (event.type === 'task') reply(event)
+      }
+    })
+    try {
+      await agent.control({ kind: 'mode', mode: 'write' })
+      const session = sessionSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+      const send = async (name: string, token = session.token) => {
+        const socket = createConnection(pipeAddress(session.id))
+        try {
+          const response = readFrame(socket, 3000)
+          socket.write(JSON.stringify({ name, token, input: {} }) + '\n')
+          return await response
+        } finally {
+          socket.destroy()
+        }
+      }
+      expect(await send('status', '0'.repeat(64))).toMatchObject({ code: 'DENIED' })
+      expect(await send('constructor')).toMatchObject({ code: 'UNKNOWN_TOOL' })
+      const pending = send('requests_clear').catch(() => null)
+      const question = await task
+      await agent.control({ kind: 'mode', mode: 'off' })
+      await agent.control({ kind: 'answer', id: question.id, result: 'ok' })
+      await pending
+      expect(workbench.run).not.toHaveBeenCalled()
+      await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      agent.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+  it('MCP 只按明确选择恢复权限，换新凭据，关闭后不再自动接入', async () => {
+    const { workbench } = fixture()
+    const dir = await mkdtemp(join(tmpdir(), 'wavelock-mode-'))
+    const path = join(dir, 'session.json')
+    const open = () =>
+      createAgent({ workbench, path, config: { command: 'node', args: [] }, send: () => {}, sync: () => {} })
+    let agent = open()
+    try {
+      await agent.restore()
+      expect((await agent.control({ kind: 'state' })).mode).toBe('off')
+      await agent.control({ kind: 'mode', mode: 'write', remember: true })
+      const previous = sessionSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+      const pref = join(dir, 'mcp-access.json')
+      expect(JSON.parse(await readFile(pref, 'utf8'))).toEqual({ mode: 'write' })
+      agent.dispose()
+      agent = open()
+      await agent.restore()
+      expect(await agent.control({ kind: 'state' })).toMatchObject({ mode: 'write', remember: true })
+      const next = sessionSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+      expect(next.id).not.toBe(previous.id)
+      expect(next.token).not.toBe(previous.token)
+      await agent.control({ kind: 'mode', mode: 'read' })
+      expect(JSON.parse(await readFile(pref, 'utf8'))).toEqual({ mode: 'read' })
+      await agent.control({ kind: 'mode', mode: 'read', remember: false })
+      expect(await agent.control({ kind: 'state' })).toMatchObject({ mode: 'read', remember: false })
+      await agent.control({ kind: 'mode', mode: 'read', remember: true })
+      await agent.control({ kind: 'mode', mode: 'off' })
+      agent.dispose()
+      agent = open()
+      await agent.restore()
+      expect(await agent.control({ kind: 'state' })).toMatchObject({ mode: 'off', remember: false })
+      await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      agent.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+  it('复制的接入配置能处理空格、单引号与 Windows 路径', () => {
+    const options = {
+      command: "D:\\dev's apps\\WAVELOCK.exe",
+      args: ['D:\\App Data\\mcp.js', 'session.json'],
+      env: { ELECTRON_RUN_AS_NODE: '1' }
+    }
+    const config = clientConfig(options)
+    expect(JSON.parse(config.json).mcpServers.wavelock).toEqual(options)
+    expect(config.toml).toContain('command = ' + JSON.stringify(options.command))
+    expect(config.codex).toContain("dev''s apps")
+  })
+})

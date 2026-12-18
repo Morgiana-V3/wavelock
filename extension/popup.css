@@ -1,0 +1,203 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  width: 324px;
+  margin: 0;
+  background: white;
+  font:
+    13px/1.6 'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  color: #1d1d1f;
+}
+.popup {
+  padding: 18px 20px 20px;
+}
+header,
+.heading,
+.actions,
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  margin-bottom: 22px;
+}
+header strong {
+  font-size: 14px;
+  letter-spacing: 0.25px;
+}
+#status {
+  margin-left: auto;
+  font-size: 12px;
+  color: #686868;
+}
+#status.is-active {
+  color: #16875b;
+}
+label {
+  font-weight: 500;
+}
+.field {
+  gap: 10px;
+  margin-top: 6px;
+  padding: 0 11px;
+  border: 1px solid #dcdcdc;
+  border-radius: 9px;
+  font:
+    14px/1.6 Consolas,
+    monospace;
+  color: #686868;
+}
+.field:focus-within {
+  border-color: #818181;
+  box-shadow: 0 0 0 3px #00000009;
+}
+#port {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  border: none;
+  outline: none;
+  font: inherit;
+  color: #1d1d1f;
+}
+.scope {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  cursor: pointer;
+}
+#only-https {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid #c2c2c5;
+  border-radius: 4px;
+  cursor: pointer;
+}
+#only-https:hover,
+#only-https:checked {
+  border-color: #1d1d1f;
+}
+#only-https:checked {
+  background: #1d1d1f;
+}
+#only-https:checked::after {
+  content: '';
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid white;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+@media (forced-colors: active) {
+  #only-https {
+    appearance: auto;
+  }
+}
+p {
+  margin: 12px 0;
+  font-size: 12px;
+  color: #686868;
+}
+.note {
+  margin-top: 6px;
+}
+.field:has([aria-invalid='true']) {
+  border-color: #b62d29;
+}
+#help {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #737373;
+  cursor: help;
+}
+.heading {
+  gap: 4px;
+}
+.help {
+  position: relative;
+}
+#hint {
+  position: absolute;
+  left: -82px;
+  top: calc(100% + 7px);
+  z-index: 1;
+  width: 272px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: #1d1d1f;
+  font-size: 12px;
+  line-height: 1.65;
+  color: white;
+  box-shadow: 0 3px 10px #00000014;
+}
+#hint::before,
+#hint::after {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 0;
+  width: 100%;
+  height: 7px;
+}
+#hint::after {
+  top: -4px;
+  left: 89px;
+  width: 8px;
+  height: 8px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+button:focus-visible,
+#only-https:focus-visible {
+  outline: 2px solid #777;
+  outline-offset: 2px;
+}
+#error {
+  color: #b62d29;
+}
+.actions {
+  margin-top: 16px;
+}
+button {
+  flex: 1;
+  padding: 8px 5px;
+  border: 1px solid #dcdcdc;
+  border-radius: 8px;
+  background: white;
+  font:
+    500 13px/18px 'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  color: #1d1d1f;
+  cursor: pointer;
+}
+button:hover {
+  background: #f5f5f5;
+}
+#apply:not(.is-refresh) {
+  border-color: #1d1d1f;
+  background: #1d1d1f;
+  color: white;
+}
+#apply:not(.is-refresh):hover {
+  background: #393939;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

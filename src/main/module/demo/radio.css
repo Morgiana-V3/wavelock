@@ -1,0 +1,129 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: flex;
+  min-height: 100dvh;
+  padding: 24px 18px;
+  margin: 0;
+  background: #fff;
+  font:
+    14px/1.6 -apple-system,
+    'Segoe UI Variable Text',
+    'Segoe UI',
+    'Microsoft YaHei UI',
+    sans-serif;
+  color: #1d1d1f;
+}
+
+.radio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 400px);
+  min-width: 0;
+  margin: auto;
+  text-align: center;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 25px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.45px;
+}
+
+.title,
+.program {
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+}
+
+.program {
+  margin-top: 3px;
+  color: #686868;
+}
+
+.operation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 25px 0;
+}
+
+.operation-btn {
+  min-height: 39px;
+  padding: 8px 14px;
+  border: 1px solid #dedede;
+  border-radius: 11px;
+  background: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.operation-btn:first-child {
+  border-color: #1d1d1f;
+  background: #1d1d1f;
+  color: #fff;
+}
+
+.operation-btn:active {
+  opacity: 0.7;
+}
+
+.result {
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #f6f6f6;
+  font:
+    12px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  color: #404040;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 365px) {
+  .operation-btn {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  body {
+    padding: 14px 20px;
+  }
+
+  .brand {
+    margin-bottom: 12px;
+  }
+
+  .title {
+    font-size: 24px;
+  }
+
+  .operation {
+    margin: 16px 0;
+  }
+}

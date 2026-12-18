@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1"
+    />
+    <title>午夜鲸声 · 本地示例</title>
+    <link
+      rel="stylesheet"
+      href="/radio.css"
+    />
+    <link
+      rel="icon"
+      href="/wave.png"
+    />
+    <script
+      defer
+      src="/radio.js"
+    ></script>
+  </head>
+  <body>
+    <main class="radio">
+      <div class="brand">
+        <img
+          class="logo"
+          width="30"
+          height="30"
+          src="/wave.png"
+          alt=""
+        />
+        WAVELOCK FM
+      </div>
+      <h1
+        class="title"
+        id="title"
+      >
+        正在调频…
+      </h1>
+      <p
+        class="program"
+        id="program"
+      >
+        本地示例
+      </p>
+      <div class="operation">
+        <button
+          class="operation-btn"
+          type="button"
+          id="refresh"
+        >
+          刷新节目
+        </button>
+        <button
+          class="operation-btn"
+          type="button"
+          id="like"
+        >
+          喜欢
+          <span id="count"></span>
+        </button>
+        <button
+          class="operation-btn"
+          type="button"
+          id="offline"
+        >
+          模拟 503
+        </button>
+      </div>
+      <output
+        class="result"
+        id="result"
+        aria-live="polite"
+      ></output>
+    </main>
+  </body>
+</html>

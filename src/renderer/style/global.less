@@ -1,0 +1,106 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+figure,
+pre,
+ul {
+  padding: 0;
+  margin: 0;
+  font-weight: normal;
+}
+
+button,
+input,
+select,
+textarea {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+
+button,
+select {
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button,
+img {
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+svg.lucide {
+  stroke-width: 1.75;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--subtle);
+}
+
+dialog {
+  padding: 0;
+  border: none;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+}
+
+input:not([type='checkbox'], [type='radio'], [type='file']):focus,
+textarea:focus,
+[contenteditable='true']:focus {
+  outline: none;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 12px;
+  background: #00000030;
+  background-clip: padding-box;
+}
+
+::selection {
+  background: #dce8f8;
+  color: var(--ink);
+}

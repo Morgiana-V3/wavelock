@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>WAVELOCK</title>
+    <link
+      rel="stylesheet"
+      href="popup.css"
+    />
+    <script
+      defer
+      src="popup.js"
+    ></script>
+  </head>
+  <body>
+    <main class="popup">
+      <header>
+        <img
+          src="logo.png"
+          height="25"
+          width="25"
+          alt=""
+        />
+        <strong>WAVELOCK</strong>
+        <span
+          id="status"
+          role="status"
+        >
+          正在检查
+        </span>
+      </header>
+      <form
+        id="connect"
+        novalidate
+      >
+        <div class="heading">
+          <label for="port">本机代理端口</label>
+          <div class="help">
+            <button
+              id="help"
+              type="button"
+              aria-describedby="hint"
+              aria-label="接入说明"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="9.6"
+                />
+                <path d="M9.1 9a3 3 0 1 1 5.9 1c-.4 1.6-3 2-3 3.7M12 17h.01" />
+              </svg>
+            </button>
+            <span
+              id="hint"
+              role="tooltip"
+              hidden
+            >
+              先在 WAVELOCK 启动代理，填入相同端口。接入会临时替换当前浏览器普通窗口的代理设置。
+            </span>
+          </div>
+        </div>
+        <div class="field">
+          <span>127.0.0.1</span>
+          <span>:</span>
+          <input
+            id="port"
+            aria-describedby="error"
+            maxlength="5"
+            inputmode="numeric"
+            pattern="[0-9]{4,5}"
+            value="8899"
+            required
+            autocomplete="off"
+          />
+        </div>
+        <label class="scope">
+          <input
+            id="only-https"
+            type="checkbox"
+          />
+          只接入 HTTPS 调试选中的站点
+        </label>
+        <p class="note">仅影响当前浏览器普通窗口，其他域名直连。</p>
+        <p
+          id="error"
+          role="alert"
+          hidden
+        ></p>
+        <div class="actions">
+          <button
+            id="disconnect"
+            type="button"
+            hidden
+          >
+            断开并恢复
+          </button>
+          <button
+            id="apply"
+            type="submit"
+            disabled
+          >
+            按规则接入
+          </button>
+        </div>
+      </form>
+    </main>
+  </body>
+</html>

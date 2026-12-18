@@ -1,0 +1,185 @@
+/** 本机显式代理。只监听回环接口，不安装证书，也不接管系统网络。 */
+import { createServer } from 'node:http'
+import type { SiteIdentity, ConnectionEvents } from '@/main/module/certificate'
+import { createEngine, type RuleEngine } from '@/main/module/engine'
+import { formatRuleText } from '@/module/rule/document'
+import type { Rule } from '@/module/rule'
+import { createSync } from './sync'
+import { createResponseEdits } from './fields'
+import { localSite } from '@/module/https'
+import { createInspection, openProject } from './https'
+import type { Duplex } from 'node:stream'
+import type { Socket } from 'node:net'
+import { limit } from '@/config/limit'
+import { problem, getErrorCode } from '@/main/lib/result'
+import type { Context } from './context'
+import { handleHttp } from './http'
+import { handleTunnel, handleUpgrade } from './socket'
+
+/** 单独传入本地项目配置时，其开发服务器也负责热更新。工作台的原文规则始终区分 HTTPS 与 WSS。 */
+const standaloneRules = (rules: Rule[]) => {
+  const upgrades = rules.filter(
+    (rule) =>
+      !rule.row && rule.action.kind === 'host' && rule.action.localHttp && /^https?:\/\//.test(rule.site)
+  )
+  if (!upgrades.length) return formatRuleText(rules)
+  return formatRuleText([
+    ...rules,
+    ...upgrades.map((rule) => ({ ...rule, site: rule.site.replace(/^http/, 'ws') }))
+  ])
+}
+
+/** 管理本机代理与可选的本地 HTTPS 入口，停止时统一关闭监听端口和现有连接。 */
+const openProxy = async (
+  options: Omit<Context, 'engine' | 'syncRules'> & { engine?: RuleEngine; onExtensionChange?: () => void }
+) => {
+  const engine = options.engine ?? createEngine()
+  // 工作台已在每次保存时更新引擎。单独启动代理时由调用方提供即时的规则快照。
+  const syncRules = !options.engine ? () => engine.apply(standaloneRules(options.getRules())) : undefined
+  let inspection: ReturnType<typeof createInspection> | undefined
+  let local: Awaited<ReturnType<typeof openProject>> | undefined
+  let isClosed = false
+  let sites: string[] = []
+  const edits = createResponseEdits(options.capture, () => sites)
+  const context = {
+    ...options,
+    engine,
+    syncRules,
+    getHttpsSites: () => sites.filter((site) => site !== local?.preview.origin),
+    findEdit: edits.find
+  }
+  const sockets = new Set<Socket>()
+  const tunnels = new Map<Duplex, (origins: string[]) => Promise<boolean>>()
+  const refreshTunnels = () => {
+    if (!tunnels.size) return
+    const origins = context.getHttpsSites()
+    for (const [client, needsReconnect] of tunnels) {
+      void needsReconnect(origins)
+        .then((changed) => {
+          if (changed && !client.destroyed) client.destroy()
+        })
+        .catch(() => client.destroy())
+    }
+  }
+  const server = createServer({ headersTimeout: limit.timeoutMs }, (request, response) =>
+    handleHttp(context, request, response)
+  )
+  server.maxConnections = limit.proxyConnections
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+    socket.on('error', () => socket.destroy())
+  })
+  server.on('connect', (request, client, head) => {
+    void handleTunnel(
+      context,
+      request,
+      client,
+      head,
+      () => inspection?.accept(request, client, head) ?? false
+    )
+      .then((needsReconnect) => {
+        if (!needsReconnect || client.destroyed) return
+        tunnels.set(client, needsReconnect)
+        client.once('close', () => tunnels.delete(client))
+      })
+      .catch(() => client.destroy())
+  })
+  await new Promise<void>((resolve, reject) => {
+    const fail = (error: Error) => {
+      if (!options.engine) engine.close()
+      if (getErrorCode(error) === 'EADDRINUSE') {
+        reject(problem('PORT_USED', `端口 ${options.port} 已被占用。请换一个端口，或自动选择可用端口。`))
+      } else {
+        reject(problem('LISTEN_FAILED', '无法启动本机代理，请选择其他端口。'))
+      }
+    }
+    server.once('error', fail)
+    server.listen(options.port, '127.0.0.1', () => {
+      server.off('error', fail)
+      resolve()
+    })
+  })
+  server.on('error', (error) => console.warn('代理监听异常', getErrorCode(error)))
+  const address = server.address()
+  if (!address || typeof address === 'string') {
+    server.close()
+    throw problem('NO_ADDRESS', '无法获取代理端口。')
+  }
+  context.port = address.port
+  const sync = createSync(context, options.onExtensionChange)
+  server.on('upgrade', (request, client, head) => {
+    if (!sync.accept(request, client, head)) handleUpgrade(context, request, client, head)
+  })
+  const stopHttps = () => {
+    local?.close()
+    local = undefined
+    inspection?.close()
+    inspection = undefined
+    sites = []
+    edits.clear()
+    if (!isClosed) sync.refresh()
+  }
+  /** 更新调试范围时保留未移除站点的连接和临时修改。新入口准备好后才替换旧入口。 */
+  const startHttps = async (identities: SiteIdentity[], events: ConnectionEvents, project?: URL) => {
+    const gateway = project && identities.find((item) => item.site === localSite)
+    if (project && !gateway) throw problem('LOCAL_CERT', '缺少本地项目证书。')
+    let nextLocal: typeof local
+    try {
+      if (project && gateway) {
+        if (local?.target === project.href) {
+          nextLocal = local
+          nextLocal.renew(gateway)
+        } else nextLocal = await openProject({ context, identity: gateway, events, target: project })
+      }
+      if (isClosed) throw problem('PROXY_CLOSED', '代理已停止。')
+      const upstream = identities.filter((item) => item !== gateway)
+      if (nextLocal && upstream.some((item) => item.site === nextLocal?.preview.origin))
+        throw problem('SITE_CONFLICT', '本地 HTTPS 地址与选中的站点冲突。')
+      if (inspection) inspection.update(upstream)
+      else inspection = createInspection(context, upstream, events)
+      const nextSites = upstream.map((item) => item.site)
+      if (local !== nextLocal) local?.close()
+      local = nextLocal
+      if (local) nextSites.push(local.preview.origin)
+      edits.retain(nextSites.filter((site) => sites.includes(site)))
+      sites = nextSites
+      refreshTunnels()
+      const renew = (items: SiteIdentity[]) => {
+        for (const item of items) {
+          if (local && item.site === localSite) local.renew(item)
+          else inspection?.renew(item)
+        }
+      }
+      return { close: stopHttps, preview: local?.preview, renew }
+    } catch (error) {
+      if (nextLocal !== local) nextLocal?.close()
+      throw error
+    }
+  }
+  const close = () => {
+    if (!options.engine) engine.close()
+    isClosed = true
+    sync.close()
+    stopHttps()
+    server.close()
+    for (const socket of sockets) {
+      socket.destroy()
+    }
+    sockets.clear()
+  }
+  return {
+    port: context.port,
+    close,
+    startHttps,
+    edits,
+    getExtension: sync.getExtension,
+    refresh: () => {
+      if (syncRules) void syncRules().then(refreshTunnels).catch(close)
+      else refreshTunnels()
+      sync.refresh()
+    }
+  }
+}
+
+export { openProxy }

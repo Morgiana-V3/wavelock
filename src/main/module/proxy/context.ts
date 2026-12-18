@@ -1,0 +1,87 @@
+/** 请求处理共用的只读代理配置。每次开始一条请求时取最新环境。 */
+import type { IncomingMessage } from 'node:http'
+import type { RuleEngine } from '@/main/module/engine'
+import { inspectRequest, type Matched } from '@/main/module/engine/inspect'
+import type { Capture } from '@/main/module/capture'
+import { relay } from '@/main/module/relay'
+import { changeOrigin } from '@/tool/address'
+import type { Rule } from '@/module/rule'
+import { routeFor } from '@/main/module/engine/connection'
+import type { ResponseEdit } from '@/module/response'
+import { getFields } from './preview'
+
+type Context = {
+  port: number
+  capture: Capture
+  engine: RuleEngine
+  syncRules?: () => Promise<void>
+  getRules: () => Rule[]
+  isRecordingAll: () => boolean
+  project?: { site: URL; target: URL }
+  getSystemPac?: (path: string) => string | undefined
+  getHttpsSites?: () => string[]
+  findEdit?: (url: URL, method: string) => ResponseEdit | undefined
+}
+
+/** 代理只接受标准的绝对网址，直接访问监听端口不会进入转发。 */
+const parseRequest = (request: IncomingMessage, isUpgrade = false) => {
+  const input = request.url ?? ''
+  if (!/^http:\/\//i.test(input) && !(isUpgrade && /^ws:\/\//i.test(input))) return
+  if (
+    input.includes('\\') ||
+    input.includes('#') ||
+    input.split('://', 2)[1]?.split(/[/?]/, 1)[0].includes('@')
+  )
+    return
+  const url = URL.parse(input)
+  if (!url || url.username || url.password || !url.hostname || url.port === '0') return
+  if (url.protocol === 'ws:') url.protocol = 'http:'
+  return url
+}
+
+/** 只有内置的本地 HTTPS 预览入口需要兜底目标。代理请求保留来源，按同一份命中结果转发。 */
+const resolveRequest = async (context: Context, request: IncomingMessage, url: URL) => {
+  if (context.syncRules) await context.syncRules()
+  const plan = await inspectRequest(
+    context.engine,
+    context.getRules(),
+    url,
+    request.method ?? 'GET',
+    request.headers,
+    request.socket.remoteAddress
+  )
+  const project = plan.mapped ? undefined : context.project
+  const target = project ? changeOrigin(url, project.target.origin) : url
+  const headers = relay.filterHeaders(request.headers, project ? 'mappedRequest' : 'pass')
+  if (project && headers.origin === url.origin) headers.origin = target.origin
+  if (request.headers.upgrade && request.headers['sec-websocket-protocol'])
+    headers['sec-websocket-protocol'] = request.headers['sec-websocket-protocol']
+  return { plan, target, headers, project, isMapped: Boolean(project) }
+}
+
+const isLoop = (url: URL, plan: Matched, port: number) => {
+  const local = (name: string, value: number) =>
+    value === port && ['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '[::ffff:7f00:1]'].includes(name)
+  const route = routeFor(url, plan)
+  return local(route.hostname, route.port) || !!(route.via && local(route.via.hostname, route.via.port ?? 80))
+}
+
+const begin = (context: Context, request: IncomingMessage, url: URL, plan: Matched) => {
+  const { rule } = plan
+  const isSelected = url.protocol === 'https:' && request.method !== 'CONNECT'
+  if (plan.hidden || (!isSelected && !plan.hits.length && !context.isRecordingAll())) return ''
+  const id = context.capture.start({
+    url,
+    source: 'proxy',
+    method: request.method ?? 'GET',
+    type: request.headers['sec-fetch-dest'] ?? '',
+    headers: getFields(request.headers)
+  })
+  if (rule && id) {
+    context.capture.mark(id, { kind: rule.action.kind, id: rule.id, ids: plan.ids }, plan.description)
+  }
+  return id
+}
+
+export type { Context }
+export { resolveRequest, parseRequest, isLoop, begin }
