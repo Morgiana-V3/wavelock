@@ -19,6 +19,7 @@ type Options = {
   capture: Capture
   engine: RuleEngine
   getRules: () => Rule[]
+  getDirectory?: () => string | undefined
   onError: (message: string) => void
 }
 
@@ -54,7 +55,17 @@ const attachNetwork = async (options: Options) => {
       Object.entries(request.headers).map(([key, value]) => [key.toLowerCase(), value])
     )
     const target = isDemo ? new URL(url.pathname + url.search, 'http://' + demoHost) : url
-    const plan = await inspectRequest(options.engine, getRules(), target, request.method, headers)
+    const directory = options.getDirectory?.()
+    const plan = await inspectRequest(
+      options.engine,
+      getRules(),
+      target,
+      request.method,
+      headers,
+      undefined,
+      request.postData,
+      directory
+    )
     const { rule } = plan
     if (signal.aborted) return
     if (!plan.hits.length && url.origin !== origin) return proceed(requestId)
@@ -95,6 +106,8 @@ const attachNetwork = async (options: Options) => {
     }
 
     const reply = await relay.respond({
+      onStyle: (style) => capture.style(id, style),
+      directory,
       engine: options.engine,
       plan,
       isDesktop: true,

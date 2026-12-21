@@ -118,6 +118,24 @@
             <FilterX :size="16" />
           </button>
         </Tooltip>
+        <Tooltip text="构造请求、消息帧、断点、HAR 和手机代理">
+          <button
+            class="tool-btn"
+            aria-label="网络工具"
+            @click="openTools(current, 'compose')"
+          >
+            <SendHorizontal :size="16" />
+          </button>
+        </Tooltip>
+        <button
+          v-if="state?.proxy.pending"
+          class="tool-btn"
+          aria-label="查看断点"
+          @click="openTools(current, 'pause')"
+        >
+          <PauseCircle :size="16" />
+          {{ state.proxy.pending }}
+        </button>
         <Tooltip text="导出全部请求摘要">
           <button
             class="tool-btn"
@@ -213,6 +231,7 @@
           v-for="request in visible"
           :key="request.id"
           class="row request-item"
+          :style="request.style"
           :class="{
             'is-active': request.id === current?.id,
             'is-selected': multiple.has(request.id),
@@ -320,6 +339,13 @@
         </span>
       </footer>
     </section>
+    <DebugDialog
+      v-if="tools"
+      :initial="tools.tab"
+      :row="tools.row"
+      :ids="visible.map((item) => item.id)"
+      @close="tools = undefined"
+    />
     <Dialog
       v-if="isChoosing"
       title="命中规则"
@@ -364,6 +390,7 @@
       v-model:expanded="expanded"
       v-model:tab="detailTab"
       @pin="selected = $event"
+      @frames="openTools($event, 'frames')"
       :current="current"
       @create="(rule) => emit('create', rule)"
     />
@@ -387,6 +414,8 @@ import {
   X
 } from 'lucide-vue-next'
 import { useRequestSelection } from '@/renderer/hook/use-request-selection'
+import { SendHorizontal, PauseCircle } from 'lucide-vue-next'
+import DebugDialog from './DebugDialog.vue'
 import { useRequestMenu } from '@/renderer/hook/use-request-menu'
 import { columns } from '@/renderer/tool/request-table'
 import RuleCheck from './RuleCheck.vue'
@@ -426,6 +455,11 @@ const rowTitle = (request: Traffic) => {
   if (request.source === 'proxy' || url.origin !== URL.parse(state.value?.target?.url ?? '')?.origin)
     return url.host + url.pathname
   return url.pathname
+}
+type ToolTab = 'compose' | 'frames' | 'pause' | 'har' | 'lan'
+const tools = ref<{ tab: ToolTab; row?: import('@/type/traffic').Traffic }>()
+const openTools = (row: import('@/type/traffic').Traffic | undefined, tab: ToolTab) => {
+  tools.value = { row, tab }
 }
 const conditions = ref(createConditions())
 const selected = ref('')
@@ -479,6 +513,7 @@ const {
   listMenu,
   rowMenu
 } = useRequestMenu({
+  debug: openTools,
   conditions: () => conditions.value,
   filtered: () => isFiltered.value,
   reset,

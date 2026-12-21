@@ -216,6 +216,11 @@ const createRuleService = async (
   return {
     engine,
     preview,
+    refreshPlugins: () => {
+      const profile = getProfile()
+      profile.rules = projectRows(engine.project(profile.ruleText ?? ''), profile.rules)
+      revision++
+    },
     close: engine.close,
     remember,
     forget,

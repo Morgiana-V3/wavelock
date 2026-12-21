@@ -7,10 +7,15 @@ import { relay } from '@/main/module/relay'
 import { changeOrigin } from '@/tool/address'
 import type { Rule } from '@/module/rule'
 import { routeFor } from '@/main/module/engine/connection'
+import { defaultPort } from '@/main/module/engine/pattern'
 import type { ResponseEdit } from '@/module/response'
 import { getFields } from './preview'
+import { rowStyle } from '../engine/presentation'
 
 type Context = {
+  breaks?: import('../debug/break').Breaks
+  getDirectory?: () => string | undefined
+  phone?: boolean
   port: number
   capture: Capture
   engine: RuleEngine
@@ -40,7 +45,7 @@ const parseRequest = (request: IncomingMessage, isUpgrade = false) => {
 }
 
 /** 只有内置的本地 HTTPS 预览入口需要兜底目标。代理请求保留来源，按同一份命中结果转发。 */
-const resolveRequest = async (context: Context, request: IncomingMessage, url: URL) => {
+const resolveRequest = async (context: Context, request: IncomingMessage, url: URL, body?: string) => {
   if (context.syncRules) await context.syncRules()
   const plan = await inspectRequest(
     context.engine,
@@ -48,7 +53,9 @@ const resolveRequest = async (context: Context, request: IncomingMessage, url: U
     url,
     request.method ?? 'GET',
     request.headers,
-    request.socket.remoteAddress
+    request.socket.remoteAddress,
+    body,
+    context.getDirectory?.()
   )
   const project = plan.mapped ? undefined : context.project
   const target = project ? changeOrigin(url, project.target.origin) : url
@@ -63,7 +70,11 @@ const isLoop = (url: URL, plan: Matched, port: number) => {
   const local = (name: string, value: number) =>
     value === port && ['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '[::ffff:7f00:1]'].includes(name)
   const route = routeFor(url, plan)
-  return local(route.hostname, route.port) || !!(route.via && local(route.via.hostname, route.via.port ?? 80))
+  return (
+    local(route.hostname, route.port) ||
+    (route.optionalHost && local(route.url.hostname, defaultPort(route.url))) ||
+    !!(route.via && local(route.via.hostname, route.via.port ?? 80))
+  )
 }
 
 const begin = (context: Context, request: IncomingMessage, url: URL, plan: Matched) => {
@@ -71,8 +82,9 @@ const begin = (context: Context, request: IncomingMessage, url: URL, plan: Match
   const isSelected = url.protocol === 'https:' && request.method !== 'CONNECT'
   if (plan.hidden || (!isSelected && !plan.hits.length && !context.isRecordingAll())) return ''
   const id = context.capture.start({
+    style: rowStyle(plan),
     url,
-    source: 'proxy',
+    source: context.phone ? 'phone' : 'proxy',
     method: request.method ?? 'GET',
     type: request.headers['sec-fetch-dest'] ?? '',
     headers: getFields(request.headers)

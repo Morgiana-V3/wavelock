@@ -5,6 +5,7 @@ import type { AgentEvent } from '@/module/mcp'
 import type { Desktop, Update } from '@/module/workbench'
 
 const desktop: Desktop = {
+  debug: (command) => ipcRenderer.invoke(channel.debug, command),
   mcp: (input) => ipcRenderer.invoke(channel.mcp, input),
   onMcp: (handler) => {
     const receive = (_event: Electron.IpcRendererEvent, event: AgentEvent) => handler(event)

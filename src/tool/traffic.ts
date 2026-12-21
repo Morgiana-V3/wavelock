@@ -4,6 +4,7 @@ import type { Resource, Traffic } from '@/type/traffic'
 /** 将 Chromium 类型或媒体类型归入工作台筛选组。 */
 export const getResource = (hint: string): Resource => {
   const value = hint.toLowerCase()
+  if (value === 'websocket' || value === 'ws') return 'ws'
   if (value === 'xhr' || value === 'fetch' || value.includes('json')) return 'api'
   if (value === 'document' || value.includes('text/html')) return 'document'
   if (value === 'script' || value.includes('javascript')) return 'script'
@@ -15,7 +16,7 @@ export const getResource = (hint: string): Resource => {
 /** 提取路径作列表标题，保留查询参数供详情面板单独展示。 */
 export const getPath = (url: string) => URL.parse(url)?.pathname ?? url
 
-export const filters = ['all', 'api', 'document', 'script', 'style', 'image', 'other'] as const
+export const filters = ['all', 'api', 'document', 'script', 'style', 'image', 'ws', 'other'] as const
 export type Filter = (typeof filters)[number]
 
 export type Conditions = {

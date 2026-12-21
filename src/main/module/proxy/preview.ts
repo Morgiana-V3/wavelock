@@ -6,7 +6,9 @@ import type { Fields, PreviewSource } from '@/type/traffic'
 const getFields = (headers: IncomingHttpHeaders): Fields =>
   Object.fromEntries(
     Object.entries(headers).flatMap(([key, value]) =>
-      value === undefined ? [] : [[key, Array.isArray(value) ? value.join('\n') : value]]
+      key.startsWith(':') || value === undefined
+        ? []
+        : [[key, Array.isArray(value) ? value.join('\n') : value]]
     )
   )
 

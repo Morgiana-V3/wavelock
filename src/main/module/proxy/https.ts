@@ -1,6 +1,6 @@
 /** 同一个 TLS 处理器支持已授权站点的 CONNECT 和仅监听回环网卡的本地项目入口。 */
-import { createServer } from 'node:https'
-import type { IncomingMessage } from 'node:http'
+import { createSecureServer as createServer } from 'node:http2'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { TLSSocket } from 'node:tls'
 import type { Duplex } from 'node:stream'
 import { limit } from '@/config/limit'
@@ -11,6 +11,7 @@ import { changeOrigin } from '@/tool/address'
 import { parseEndpoint } from '@/module/rule'
 import { handleHttp } from './http'
 import { handleUpgrade } from './socket'
+import { selectIdentity } from '../engine/tls-options'
 import type { Context } from './context'
 
 /** TLS 内部仅接受同站点、同端口的相对请求，防止借用连接访问其他主机。 */
@@ -48,18 +49,33 @@ const createSite = (context: Context, identity: SiteIdentity, events: Connection
       cert: identity.cert,
       key: identity.key,
       minVersion: 'TLSv1.2',
-      ALPNProtocols: ['http/1.1'],
-      headersTimeout: limit.timeoutMs,
-      handshakeTimeout: 12_000,
-      keepAliveTimeout: 12_000
+      allowHTTP1: true,
+      SNICallback(host, done) {
+        if (host.toLowerCase() !== site.hostname) return done(new Error('站点不匹配'))
+        const plan = context.engine.match({ url: site.href, method: 'CONNECT' })
+        void selectIdentity(plan, site.hostname, context.getDirectory?.()).then(
+          (selected) => done(null, selected),
+          () => done(new Error('无法选择该站点的调试证书'))
+        )
+      },
+
+      handshakeTimeout: 12_000
     },
-    (request, response) => {
+    (req, res) => {
+      // Node 的兼容接口按 HTTP/1 的流处理，伪头在转发之前转换。
+      const request = req as unknown as IncomingMessage
+      const response = res as unknown as ServerResponse
+      if (req.httpVersionMajor === 2) {
+        request.headers.host = String(req.headers[':authority'] ?? '')
+      }
       const url = getUrl(request)
-      if (!url) return response.writeHead(421, { connection: 'close' }).end()
+      if (!url)
+        return response.writeHead(421, req.httpVersionMajor === 2 ? {} : { connection: 'close' }).end()
       handleHttp(context, request, response, url)
     }
   )
-  server.maxRequestsPerSocket = 1000
+  server.setTimeout(0)
+  server.on('sessionError', () => events.onFailure(identity.site))
   server.prependListener('secureConnection', (socket: TLSSocket) => {
     const host = socket.servername
     if (host && host.toLowerCase() !== site.hostname) {
@@ -93,7 +109,6 @@ const createSite = (context: Context, identity: SiteIdentity, events: Connection
     if (server.listening) server.close()
     for (const client of clients) client.destroy()
     clients.clear()
-    server.closeAllConnections()
   }
   const renew = (item: SiteIdentity) => {
     if (item.site !== identity.site) throw new Error('站点证书与调试来源不匹配')

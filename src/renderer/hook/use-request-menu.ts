@@ -40,6 +40,7 @@ import { moreCopies } from '@/renderer/tool/request-menu'
 import { createDraft, type Conditions } from '@/renderer/tool/traffic'
 
 type Options = {
+  debug: (row: Traffic, tab: 'compose' | 'frames' | 'pause') => void
   conditions: () => Conditions
   filtered: () => boolean
   reset: () => void
@@ -221,7 +222,12 @@ const useRequestMenu = (options: Options) => {
       [
         column && cell && cell !== '…' ? copyItem('复制' + column.label, cell) : false,
         copyItem('复制网址', row.url),
-        moreCopies(row)
+        moreCopies(row),
+        !tunnel && {
+          label: row.status === 101 ? '查看消息帧' : '编辑并重放',
+          run: () => options.debug(row, row.status === 101 ? 'frames' : 'compose')
+        },
+        !tunnel && { label: '设置断点', run: () => options.debug(row, 'pause') }
       ],
       [
         {

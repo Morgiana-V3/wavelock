@@ -1,4 +1,5 @@
 /** 使用临时站点证书和独立的 TLS 信任列表。测试不安装根证书，不改变系统或日常浏览器设置。 */
+import { createSecureServer, connect as connectHttp2 } from 'node:http2'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createServer as createHttps, get as getHttps } from 'node:https'
@@ -14,8 +15,10 @@ import { join, dirname } from 'node:path'
 import { connect, isIP, type Socket } from 'node:net'
 import { describe, expect, it, vi, onTestFinished } from 'vitest'
 import { checkSite, localSite, parseProject, parseSites, httpsCommand, getRuleSites } from '@/module/https'
+import { createEngine } from '@/main/module/engine'
 import { createCapture } from '@/main/module/capture'
 import { createRoot, addSites, issue, wipe } from '@/main/module/certificate/identity'
+import { selectIdentity, tlsOptions } from '@/main/module/engine/tls-options'
 import { createCertificateService, type CertificatePlatform } from '@/main/module/certificate/service'
 import { openProxy } from '@/main/module/proxy'
 import { server } from '@/main/lib/server'
@@ -147,6 +150,34 @@ const mock = (path: string): Rule => ({
 
 /** 本机入口测试只使用临时配置和测试进程专用的 CA。 */
 describe('项目调试与证书信任', () => {
+  it('HTTP/2 经 CONNECT 读写路径与方法，并检查每个流的目标', async () => {
+    const { start, tunnel, getRoot, rules } = await createFixture()
+    rules.push(mock('/mock'))
+    await start()
+    const socket = await tunnel()
+    const tls = connectTls({
+      socket,
+      servername: checkHost,
+      ca: new X509Certificate(getRoot()).toString(),
+      ALPNProtocols: ['h2']
+    })
+    await once(tls, 'secureConnect')
+    expect(tls.alpnProtocol).toBe('h2')
+    const session = connectHttp2(checkSite, { createConnection: () => tls })
+    onTestFinished(() => session.destroy())
+    for (const [host, expected] of [
+      [checkHost, 203],
+      ['other.test', 421]
+    ] as const) {
+      const stream = session.request({ ':authority': host, ':path': '/mock', ':method': 'GET' })
+      const [headers] = await once(stream, 'response')
+      expect(headers[':status']).toBe(expected)
+      let text = ''
+      for await (const part of stream) text += part
+      if (expected === 203) expect(text).toContain('从工作台修改')
+    }
+    session.close()
+  })
   it('区分本地项目与已有的 HTTPS 站点', () => {
     const input = parseProject('localhost:5173/app?key=42\nhttps://api.dev.test/v1')
     expect(input.local?.href).toBe('http://localhost:5173/app?key=42')
@@ -766,7 +797,7 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     expect(await send('/shared/asset.js')).toContain('HTTPS 调试已连接')
     expect(capture.getRequests()).toHaveLength(0)
     expect(await send('/dev/?hot=1')).toContain('local')
-    expect(received[0]).toEqual([checkHost, '/dev/?hot=1', undefined, undefined])
+    expect(received[0]).toEqual([checkHost, '/dev/?hot=1', 'Bearer example-private', 'test=example-private'])
     const client = await open()
     const handshake = once(client, 'data')
     client.write(
@@ -782,7 +813,121 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     client.destroy()
     expect(capture.getRequests().map((r) => r.status)).toEqual([200, 101])
   })
-  it('通过本机上游连接映射 IP，保留原站 TLS 校验和 Host，校验失败不回退', async () => {
+  it('证书插件检查域名，TLS 参数从选定目录加载并保留验证', async () => {
+    const {
+      platform: { vault }
+    } = await createFixture()
+    const authority = addSites(await createRoot(vault), vault, [checkSite])
+    const [identity] = await issue({
+      bundle: authority,
+      sites: [checkSite],
+      vault,
+      signal: AbortSignal.timeout(5000)
+    })
+    const dir = await mkdtemp(join(tmpdir(), 'wl-certs-'))
+    const engine = createEngine()
+    onTestFinished(() => {
+      engine.close()
+      wipe([identity])
+      return rm(dir, { recursive: true, force: true })
+    })
+    await writeFile(join(dir, 'site.crt'), identity.cert)
+    await writeFile(join(dir, 'site.key'), identity.key)
+    await engine.apply(
+      [
+        checkHost + ' sniCallback://choose(dev)',
+        '```choose',
+        'return sniValue === "dev" ? {cert:"site.crt",key:"site.key"} : null',
+        '```'
+      ].join('\n')
+    )
+    const plan = engine.match({ url: checkSite, method: 'CONNECT' })
+    expect(await selectIdentity(plan, checkHost, dir)).toBeDefined()
+    await expect(selectIdentity(plan, 'unrelated.invalid', dir)).rejects.toThrow(/不匹配/)
+    await writeFile(join(dir, 'package.json'), '{"name":"whistle.choose","main":"main.cjs"}')
+    await writeFile(
+      join(dir, 'main.cjs'),
+      [
+        'const read=name=>require("node:fs").readFileSync(require("node:path").join(__dirname,name),"utf8")',
+        'exports.sniCallback=req=>req.originalReq.sniValue==="dev"?{cert:read("site.crt"),key:read("site.key")}:null'
+      ].join('\n')
+    )
+    await engine.loadPlugin(dir)
+    const native = engine.match({ url: checkSite, method: 'CONNECT' })
+    expect(await selectIdentity(native, checkHost)).toBeDefined()
+    await expect(selectIdentity(native, 'unrelated.invalid')).rejects.toThrow(/不匹配/)
+    const options = await tlsOptions(['cert=site.crt&key=site.key', 'minVersion=TLSv1.2'], dir)
+    expect(options.minVersion).toBe('TLSv1.2')
+    expect(options.cert).toBeTruthy()
+    await expect(tlsOptions(['rejectUnauthorized=false'])).rejects.toThrow()
+  })
+  it('上游启用 HTTP/2 时保留原始主机、路径与响应体', async () => {
+    const {
+      platform: { vault }
+    } = await createFixture()
+    const authority = addSites(await createRoot(vault), vault, [checkSite])
+    const [identity] = await issue({
+      bundle: authority,
+      sites: [checkSite],
+      vault,
+      signal: new AbortController().signal
+    })
+    const old = getCACertificates()
+    const backend = createSecureServer({ key: identity.key, cert: identity.cert }, (req, res) => {
+      if (req.method === 'POST') {
+        req.pipe(res)
+        return
+      }
+      res.end([req.httpVersion, req.headers[':authority'], req.url].join('|'))
+    })
+    const negotiated = once(backend, 'secureConnection')
+    const engine = createEngine()
+    onTestFinished(() => {
+      setDefaultCACertificates(old)
+      engine.close()
+      backend.close()
+      wipe([identity])
+    })
+    backend.listen(0, '127.0.0.1')
+    await once(backend, 'listening')
+    const address = backend.address()
+    if (!address || typeof address === 'string') throw new Error('端口错误')
+    setDefaultCACertificates([...old, authority.root])
+    await engine.apply(
+      checkHost +
+        ' 127.0.0.1:' +
+        address.port +
+        ' enable://http2 tlsOptions://minVersion=TLSv1.2&maxVersion=TLSv1.2'
+    )
+    const url = new URL('/api?x=1', checkSite)
+    const plan = engine.match({ url: url.href, method: 'GET' })
+    const reply = await engine.send(url, {
+      plan,
+      headers: {},
+      method: 'GET',
+      body: Buffer.alloc(0),
+      signal: AbortSignal.timeout(3000)
+    })
+    let text = ''
+    for await (const chunk of reply) text += chunk
+    expect(text).toBe('2.0|' + checkHost + '|/api?x=1')
+    expect((await negotiated)[0].getProtocol()).toBe('TLSv1.2')
+    await engine.apply(
+      checkHost + ' 127.0.0.1:' + address.port + ' enable://http2 reqSpeed://80 resSpeed://80'
+    )
+    const bytes = Buffer.alloc(1000, 42)
+    const paced = await engine.send(url, {
+      plan: engine.match({ url: url.href, method: 'POST' }),
+      headers: {},
+      method: 'POST',
+      body: bytes,
+      signal: AbortSignal.timeout(3000)
+    })
+    const chunks: Buffer[] = []
+    for await (const chunk of paced) chunks.push(chunk)
+    expect(Buffer.concat(chunks)).toEqual(bytes)
+  })
+  it('上游 CONNECT 不接收登录字段，原站通过 TLS 校验后能收到完整会话', async () => {
     const {
       platform: { vault },
       rules,
@@ -799,7 +944,7 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     const old = getCACertificates()
     const seen: unknown[] = []
     const backend = createHttps({ key: identity.key, cert: identity.cert }, (req, res) => {
-      seen.push([req.headers.host, req.url, req.headers.cookie])
+      seen.push([req.headers.host, req.url, req.headers.cookie, req.headers.authorization])
       res.end('secure')
     })
     backend.on('secureConnection', (socket) => seen.push(Reflect.get(socket, 'servername')))
@@ -809,7 +954,7 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     if (!address || typeof address === 'string') throw new Error('测试 HTTPS 服务未启动')
     const via = createServer()
     via.on('connect', (req, socket) => {
-      seen.push(req.url)
+      seen.push([req.url, req.headers.cookie, req.headers.authorization])
       const target = connect(address.port, '127.0.0.1', () => {
         socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
         socket.pipe(target).pipe(socket)
@@ -836,9 +981,14 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     await start()
     setDefaultCACertificates([...old, authority.root])
     expect(await send('/asset.js?a=1')).toContain('secure')
-    expect(seen).toEqual(['192.0.2.17:443', checkHost, [checkHost, '/asset.js?a=1', undefined]])
+    expect(seen).toEqual([
+      ['192.0.2.17:443', undefined, undefined],
+      checkHost,
+      [checkHost, '/asset.js?a=1', 'test=example-private', 'Bearer example-private']
+    ])
     setDefaultCACertificates(old)
     expect(await send('/asset.js?a=2')).toContain('证书校验失败')
+    expect(seen.filter((item) => Array.isArray(item) && item[0] === checkHost)).toHaveLength(1)
   })
   it('转到自己的本地服务，处理路径和查询值，映射请求不携带登录信息', async () => {
     const site = 'https://api.dev.test:8443'

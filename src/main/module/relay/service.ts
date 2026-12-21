@@ -4,10 +4,12 @@ import { demoHost } from '@/module/rule/document'
 import { limit } from '@/config/limit'
 import { getErrorCode, isCertificateError } from '@/main/lib/result'
 import { isLoopback } from '@/tool/address'
-import type { Fields } from '@/type/traffic'
+import type { Fields, Traffic } from '@/type/traffic'
 import { filterHeaders } from './http'
 
 type Input = {
+  onStyle?: (style: Traffic['style']) => void
+  directory?: string
   url: URL
   method: string
   headers: Fields
@@ -21,6 +23,7 @@ type Reply = { status: number; headers: Fields; body: Buffer }
 
 const publicHeaders = new Set([
   'content-type',
+  'content-disposition',
   'content-language',
   'content-range',
   'accept-ranges',
@@ -65,6 +68,8 @@ const forward = async (input: Input): Promise<Reply> => {
   const engine = input.engine ?? createEngine()
   const plan = input.plan ?? engine.match({ url: input.url.href, method: input.method, headers })
   const response = await engine.send(input.url, {
+    onStyle: input.onStyle,
+    directory: input.directory,
     method: input.method,
     headers,
     signal,

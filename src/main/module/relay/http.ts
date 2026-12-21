@@ -37,7 +37,7 @@ const filterHeaders = (headers: IncomingHttpHeaders, mode: 'pass' | 'mappedReque
       .split(',')
       .map((name) => name.trim()) ?? []
   for (const [key, value] of Object.entries(headers)) {
-    if (!value || hopHeaders.has(key) || extra.includes(key)) continue
+    if (key.startsWith(':') || !value || hopHeaders.has(key) || extra.includes(key)) continue
     if (mode === 'mappedRequest' && !allowedWhenMapped.has(key)) continue
     if (
       mode === 'mappedResponse' &&

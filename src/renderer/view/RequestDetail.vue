@@ -76,6 +76,13 @@
         >
           {{ item.title }}
         </button>
+        <button
+          v-if="current.status === 101"
+          class="tab-btn"
+          @click="emit('frames', current)"
+        >
+          消息帧
+        </button>
       </nav>
       <div
         :key="current.id + tab"
@@ -196,6 +203,32 @@
               {{ tab === 'response' && current.status === null ? '等待响应…' : '无可显示的标头' }}
             </p>
           </details>
+          <details
+            v-if="tab === 'response' && (trailers.length || detail?.trailerOmitted?.length)"
+            open
+            class="group"
+          >
+            <summary
+              class="subtitle"
+              @contextmenu="groupMenu($event, trailers, '响应尾部字段')"
+            >
+              <ChevronRight :size="14" />
+              响应尾部字段
+              <span class="count">{{ trailers.length }}</span>
+              <span
+                v-if="detail?.trailerOmitted?.length"
+                class="omitted"
+                :data-tip="'已省略 ' + detail.trailerOmitted.join('、')"
+              >
+                <EyeOff :size="13" />
+                {{ detail.trailerOmitted.length }}
+              </span>
+            </summary>
+            <FieldList
+              v-if="trailers.length"
+              :items="trailers"
+            />
+          </details>
         </template>
         <p
           v-else-if="tab !== 'overview' && !issue"
@@ -238,7 +271,7 @@ import type { Traffic } from '@/type/traffic'
 
 const props = defineProps<{ current?: Traffic }>()
 const expanded = defineModel<boolean>('expanded', { default: false })
-const emit = defineEmits<{ create: [rule: Rule]; pin: [id: string] }>()
+const emit = defineEmits<{ create: [rule: Rule]; pin: [id: string]; frames: [row: Traffic] }>()
 const tabs = [
   { key: 'overview', title: '概览' },
   { key: 'request', title: '请求' },
@@ -275,6 +308,9 @@ const facts = computed<[string, string][]>(() => {
     { label: '请求时间', value: new Date(request.startedAt).toLocaleTimeString('zh-CN', { hour12: false }) },
     { label: '耗时', value: request.durationMs + ' ms' },
     { label: '响应大小', value: formatSize(request.sizeBytes) },
+    ...(detail.value?.responseHeaders['x-whistle-response-for']
+      ? [{ label: '响应标注 IP', value: detail.value.responseHeaders['x-whistle-response-for'] }]
+      : []),
     {
       label: '处理方式',
       value: detail.value?.destination ?? (request.method === 'CONNECT' ? 'HTTPS 隧道' : '原站响应')
@@ -288,6 +324,7 @@ const headers = computed(() =>
   tab.value === 'request' ? detail.value?.requestHeaders : detail.value?.responseHeaders
 )
 const fields = computed(() => Object.entries(headers.value ?? {}))
+const trailers = computed(() => Object.entries(detail.value?.responseTrailers ?? {}))
 const omitted = computed(() =>
   tab.value === 'request' ? detail.value?.requestOmitted : detail.value?.responseOmitted
 )

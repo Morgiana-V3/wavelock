@@ -79,6 +79,99 @@ const fixture = async () => {
 }
 
 describe('规则原文与代理', () => {
+  it('路径替换保留主机，头部替换区分首个匹配和全局替换', async () => {
+    const { port, send, edit, origin } = await fixture()
+    await edit(
+      [
+        'demo.test 127.0.0.1:' +
+          port +
+          ' pathReplace://123=abc ua://test-agent referer://https://app.test/start',
+        'demo.test reqHeaders://{args} headerReplace://req.x-tag:test=new',
+        'demo.test resHeaders://(x-list=test-test) headerReplace://res.X-list:/test/g=new cache://no-store',
+        '``` args',
+        'x-tag: test-test',
+        'x-env: staging',
+        '```'
+      ].join('\n')
+    )
+    const received = once(origin, 'request')
+    const result = await send('/123?value=123')
+    expect(JSON.parse(result.body)).toMatchObject({
+      url: '/abc?value=abc',
+      host: 'demo.test',
+      tag: 'new-test'
+    })
+    expect((await received)[0].headers).toMatchObject({
+      'x-env': 'staging',
+      'user-agent': 'test-agent',
+      referer: 'https://app.test/start'
+    })
+    expect(result.headers).toMatchObject({
+      'x-list': 'new-new',
+      'cache-control': 'no-store',
+      pragma: 'no-cache'
+    })
+    await edit('demo.test 127.0.0.1:' + port + ' pathReplace://({"/^old-([0-9]+)/":"new-$1"}) cache://60')
+    const next = await send('/old-99?old-99')
+    expect(JSON.parse(next.body).url).toBe('/new-99?old-99')
+    expect(next.headers['cache-control']).toBe('max-age=60')
+  })
+  it('显式 x 规则建连失败后走原地址，普通规则失败不重试', async () => {
+    const { port, send, edit, origin } = await fixture()
+    const offline = createServer()
+    offline.listen(0, '127.0.0.1')
+    await once(offline, 'listening')
+    const address = offline.address()
+    if (!address || typeof address === 'string') throw new Error('临时端口无效')
+    await new Promise<void>((resolve) => offline.close(() => resolve()))
+    const host = '127.0.0.1:' + port
+    const calls: string[] = []
+    origin.on('request', (req) => calls.push(req.method + ' ' + req.url))
+    for (const op of ['host', 'proxy', 'http-proxy', 'https-proxy', 'socks']) {
+      const mapping = op + '://127.0.0.1:' + address.port
+      await edit(host + ' ' + mapping)
+      expect((await send('/submit', 'POST', host)).status).toBe(502)
+      await edit(host + ' x' + mapping)
+      expect((await send('/submit', 'POST', host)).status).toBe(200)
+    }
+    expect(calls).toEqual(Array(5).fill('POST /submit'))
+  })
+  it('xproxy 建连成功后沿用绝对路径，业务失败不重放', async () => {
+    const { port, send, edit, origin } = await fixture()
+    const requests: string[] = []
+    const via = createServer((req, res) => {
+      requests.push(req.url ?? '')
+      res.writeHead(503).end('busy')
+    })
+    via.listen(0, '127.0.0.1')
+    await once(via, 'listening')
+    onTestFinished(() => {
+      via.closeAllConnections()
+      via.close()
+    })
+    const address = via.address()
+    if (!address || typeof address === 'string') throw new Error('临时端口无效')
+    const host = '127.0.0.1:' + port
+    const sent = vi.fn()
+    origin.on('request', sent)
+    await edit(host + ' xproxy://127.0.0.1:' + address.port)
+    expect((await send('/api?x=1', 'POST', host)).status).toBe(503)
+    expect(requests).toEqual(['http://' + host + '/api?x=1'])
+    expect(sent).not.toHaveBeenCalled()
+  })
+  it('协议继承和跳过首条操作实际转发到下一条规则', async () => {
+    const { port, send, edit } = await fixture()
+    await edit(
+      [
+        'demo.test http://127.0.0.1:1/',
+        'demo.test //127.0.0.1:' + port + '/next/',
+        'demo.test skip://operation=http://127.0.0.1:1/'
+      ].join('\n')
+    )
+    const result = await send('/api?a=1')
+    expect(result.status).toBe(200)
+    expect(JSON.parse(result.body).url).toBe('/next/api?a=1')
+  })
   it('按原顺序执行同域名的多条操作，切换注释即时生效', async () => {
     const { edit, settings, send, port, file, capture } = await fixture()
     const text = [
@@ -188,7 +281,7 @@ describe('规则原文与代理', () => {
   it('预览草稿不改动当前规则，按协议、路径段、通配域名和行条件命中', async () => {
     const { edit, engine } = await fixture()
     const source = [
-      '***.demo.test/api http://127.0.0.1:8080/mock/ excludeFilter://*/shared/*',
+      '***.demo.test/api http://127.0.0.1:8080/mock/ excludeFilter://*/api/shared/*',
       '$demo.test/user statusCode://403 includeFilter://m:PUT includeFilter://m:POST',
       'disable://capture ***.demo.test:443',
       'https://demo.test resHeaders://(x-secure=true)',
@@ -216,13 +309,13 @@ describe('规则原文与代理', () => {
     expect(engine.version).toBe(version)
   })
 
-  it('不支持的操作或过滤器保留在原文，整行不参与转发', async () => {
+  it('未知操作独立跳过，无法判断的过滤器不会放宽作用范围', async () => {
     const { edit, send, port, settings } = await fixture()
     const source = [
-      'demo.test 127.0.0.1:1 unknownAction://test',
+      'demo.test 127.0.0.1:' + port + ' unknownAction://test',
       'demo.test statusCode://409 excludeFilter://resH.x-ok=yes',
       'demo.test file://{missing}',
-      'demo.test 127.0.0.1:' + port
+      'demo.test 127.0.0.1:1'
     ].join('\n')
     await edit(source)
     expect(settings.ruleText).toBe(source)
@@ -314,13 +407,42 @@ describe('规则原文与代理', () => {
       for (const client of sockets.clients) client.terminate()
       sockets.close()
     })
-    const ws = await open()
-    const handshake = once(ws, 'data')
-    ws.write(
-      'GET /hmr HTTP/1.1\r\nHost: demo.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n'
+    const handshake = async () => {
+      const ws = await open()
+      const reply = once(ws, 'data')
+      ws.write(
+        'GET /hmr?test=1 HTTP/1.1\r\nHost: demo.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n'
+      )
+      const result = (await reply)[0].toString()
+      ws.destroy()
+      return result
+    }
+    expect(await handshake()).toMatch(/101 Switching Protocols[\s\S]*sec-websocket-protocol: vite-hmr/i)
+
+    const mapping = 'demo.test/ 127.0.0.1:' + port + ' enable://proxyHost excludeFilter://*/shared/*'
+    const hmr = 'wss://demo.test wss://127.0.0.1:' + port + ' enable://proxyHost'
+    await edit(mapping + '\n' + hmr)
+    const login = await open()
+    const received = once(origin, 'request')
+    login.write(
+      'POST /api/login HTTP/1.1\r\nHost: demo.test\r\nConnection: close\r\nContent-Length: 2\r\n' +
+        'Cookie: csrf=test\r\nX-CSRF-Token: test\r\nAuthorization: Bearer test\r\n\r\n{}'
     )
-    const result = (await handshake)[0].toString()
-    expect(result).toContain('101 Switching Protocols')
-    expect(result).toMatch(/sec-websocket-protocol: vite-hmr/i)
+    let reply = ''
+    for await (const chunk of login) reply += chunk
+    expect(reply).toContain('200 OK')
+    expect((await received)[0].headers).toMatchObject({
+      host: 'demo.test',
+      cookie: 'csrf=test',
+      'x-csrf-token': 'test',
+      authorization: 'Bearer test'
+    })
+
+    const upgraded = once(origin, 'upgrade')
+    expect(await handshake()).toMatch(/101 Switching Protocols[\s\S]*sec-websocket-protocol: vite-hmr/i)
+    expect((await upgraded)[0].url).toBe('/hmr?test=1')
+
+    await edit(mapping + '\n' + hmr + ' disable://auto2http')
+    expect(await handshake()).toContain('502 Proxy Error')
   }, 15000)
 })

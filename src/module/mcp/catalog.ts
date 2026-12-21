@@ -5,6 +5,7 @@ import { fieldList } from '@/module/response'
 import { exportName } from '@/module/export'
 import { portSchema } from '@/module/rule'
 import { httpsLimit } from '@/module/https'
+import { flowInput } from '@/module/debug'
 
 const id = z.string().uuid()
 const text = z.string().max(limit.importChars)
@@ -15,7 +16,7 @@ const revision = { profileId: id, revision: z.int().min(0) }
 const network = {
   search: z.string().max(256).optional(),
   source: z.enum(['all', 'proxy', 'https', 'desktop', 'phone']).optional(),
-  resource: z.enum(['all', 'api', 'document', 'script', 'style', 'image', 'other']).optional(),
+  resource: z.enum(['all', 'api', 'document', 'script', 'style', 'image', 'ws', 'other']).optional(),
   errorsOnly: z.boolean().optional(),
   ruleId: id.optional()
 }
@@ -52,6 +53,38 @@ const tool = <T extends z.ZodRawShape>(title: string, access: Access, descriptio
 })
 
 const tools = {
+  frames: tool('查看消息帧', 'read', '读取已脱敏的 WebSocket 消息帧和转发状态。', { id, ...page }),
+  frame_flow: tool(
+    '控制消息转发',
+    'confirm',
+    '按发送或接收方向正常转发、暂停、忽略或放行一条消息。',
+    flowInput
+  ),
+  debug_status: tool('查看断点', 'read', '显示当前断点和手机代理状态，不含配对密钥。', {}),
+  replay: tool('重放请求', 'confirm', '使用已脱敏请求副本重新发送。', { id }),
+  compose: tool('构造请求', 'confirm', '通过当前规则发送开发请求，不自动携带浏览器凭据。', {
+    url,
+    method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']),
+    headers: z.record(z.string(), z.string()),
+    body: text
+  }),
+  breakpoint: tool('设置断点', 'confirm', '按网址片段设置请求或响应断点。', {
+    stage: z.enum(['off', 'request', 'response']),
+    match: z.string().max(512)
+  }),
+  resume: tool('处理断点', 'confirm', '放行或终止挂起的请求。', {
+    id,
+    abort: z.boolean(),
+    body: text.optional(),
+    status: z.int().min(200).max(599).optional()
+  }),
+  phone_proxy: tool('手机代理', 'confirm', '指定私网网卡启用临时代理，省略地址关闭。配对只在前台进行。', {
+    address: z.ipv4().optional()
+  }),
+  har_import: tool('导入 HAR', 'confirm', '将 HAR 文本加入工作台，最多保留最近 500 条。', { data: text }),
+  har_export: tool('导出 HAR', 'confirm', '导出指定已脱敏请求的 HAR 文本。', {
+    ids: z.array(id).min(1).max(30)
+  }),
   status: tool(
     '查看工作台',
     'read',

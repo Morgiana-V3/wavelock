@@ -4,6 +4,7 @@ import { formatLine } from '@/module/rule/document'
 import type { Rule } from '@/module/rule/dto'
 import type { NativeHit } from '@/module/rule/native'
 import type { RuleEngine } from './service'
+import { applyPac } from './pac'
 
 /** 网络摘要不复制脚本、代理账号、请求头值和模拟正文。 */
 const describeHit = (hit: NativeHit) => {
@@ -22,7 +23,9 @@ const inspectRequest = async (
   url: URL,
   method: string,
   headers: OutgoingHttpHeaders,
-  clientIp?: string
+  clientIp?: string,
+  body?: string,
+  directory?: string
 ) => {
   const address =
     method === 'CONNECT'
@@ -30,7 +33,11 @@ const inspectRequest = async (
       : String(headers.upgrade).toLowerCase() === 'websocket'
         ? url.href.replace(/^http/, 'ws')
         : url.href
-  const plan = engine.match({ url: address, method, headers, clientIp })
+  const plan = await applyPac(
+    engine.match({ url: address, method, headers, clientIp, body, directory }),
+    address,
+    directory
+  )
   const { hits } = plan
   const sources = new Set(hits.map((item) => item.raw))
   const matches = rules.filter((item) => item.isEnabled && sources.delete(item.row?.raw ?? formatLine(item)))

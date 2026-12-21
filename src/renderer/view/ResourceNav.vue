@@ -37,7 +37,16 @@
 <script lang="ts" setup>
 /** 展开侧栏时显示请求分类和数量，收起后改为搜索框下的一行筛选按钮。 */
 import { computed } from 'vue'
-import { Braces, FileCode2, FileText, Image, Layers3, MoreHorizontal, Paintbrush } from 'lucide-vue-next'
+import {
+  Braces,
+  FileCode2,
+  FileText,
+  Image,
+  Layers3,
+  MoreHorizontal,
+  Paintbrush,
+  ArrowLeftRight
+} from 'lucide-vue-next'
 import { filters, labels, type Filter } from '@/renderer/tool/traffic'
 import { workbench } from '@/renderer/store/workbench'
 
@@ -50,6 +59,7 @@ const icons = {
   script: FileCode2,
   style: Paintbrush,
   image: Image,
+  ws: ArrowLeftRight,
   other: MoreHorizontal
 }
 const counts = computed(() => {

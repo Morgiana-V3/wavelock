@@ -411,7 +411,15 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     controller.abort()
     disable()
   }
-  return { run, snapshot, syncRules, disable, dispose, getProjectUrl: () => projectUrl?.href }
+  return {
+    publicRoot: () => ensureCertificate().root.raw,
+    run,
+    snapshot,
+    syncRules,
+    disable,
+    dispose,
+    getProjectUrl: () => projectUrl?.href
+  }
 }
 
 export type { CertificatePlatform, ConnectionEvents }

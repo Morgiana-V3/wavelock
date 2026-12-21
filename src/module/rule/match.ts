@@ -4,7 +4,7 @@ import { parsePattern, type Pattern } from './address'
 import { demoHost } from './document'
 
 const getPatterns = (rule: Rule): Pattern[] => {
-  if (rule.row?.unsupported?.length) return []
+  if (rule.row?.inactive) return []
   const sources = rule.row?.patterns ?? [rule.site]
   const patterns: Pattern[] = []
   for (const raw of sources) {

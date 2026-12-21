@@ -38,6 +38,7 @@ npm run dev
 | 支持手动设置代理的客户端 | 启动代理，从 **代理设置** 复制 HTTP 代理地址或 PAC 网址。 |
 | 单独调试一页 | 在 **网络请求 → 独立窗口** 打开网页，按 `F12` 切换开发者工具。 |
 | 手机访问本机项目 | 在 **网络请求 → 手机调试** 共享本地网页，同一局域网的手机扫码打开。仅记录通过共享入口访问的流量。 |
+| 手机调试选定站点 | 启动代理并配置 HTTPS 范围，在 **网络请求 → 手机调试 → 手机系统代理** 选网卡并扫码。打开配对页后，把 PAC 地址填到手机 Wi-Fi 的自动代理中。手动模式会拒绝范围外的请求。 |
 
 退出或停止代理时，WAVELOCK 会尝试恢复原系统代理配置。手动配置的客户端和浏览器扩展需要单独断开。仅在获授权的开发站点启用 HTTPS 调试，不再使用时可从 **HTTPS 范围 → 管理证书** 移除调试根证书。
 
@@ -53,19 +54,178 @@ app.dev.test resHeaders://(x-env=dev)
 $api.dev.test/user statusCode://200 resType://json resBody://({"id":1}) includeFilter://m:GET
 ```
 
-- 第一行将请求发往本机，跳过包含 `/shared/` 的路径。第二行仍可为该域名的响应添加 `x-env` 头。
+- 第一行将请求发往本机，跳过根目录下的 `/shared/` 路径，`/api/shared/` 仍命中。第二行仍可为该域名的响应添加 `x-env` 头。
 - 第三行已停用。去掉行首的 `#` 后，响应延迟 300 毫秒。
 - 最后一行仅匹配指定地址的 GET 请求，返回 JSON 测试数据。
 
 域名映射、URL 转发、HTTP 上游代理、WebSocket、过滤条件与响应修改均可在规则页管理。右键规则可定位原文或查看命中请求。切换项目时，用标题旁的环境菜单隔离规则。
 
-支持部分 Whistle 语法。遇到未支持的指令，编辑器保留原文并跳过对应行，悬停警告图标可查看原因。全局通配符和正则无法提供具体域名时，系统代理不会自动接入所有网站。
+同一行可组合多项操作。未知指令会保留原文并显示警告。无法判断匹配范围或过滤条件时整行停用。全局通配符和正则无法提供具体域名时，系统代理不会自动接入所有网站。
+
+### 组合规则与资源
+
+| 目的 | 规则示例 |
+| --- | --- |
+| 捕获一段路径并转发 | `^app.dev.test/users/*/info http://localhost:8080/mock/$1` |
+| 修改请求 JSON 或表单 | `app.dev.test/api reqMerge://({"debug":true}) includeFilter://m:POST` |
+| 按响应状态追加字段 | `app.dev.test/api resMerge://({"dev":true}) includeFilter://s:201` |
+| 替换响应文本 | `app.dev.test/api resReplace://({"/item-([0-9]+)/g":"dev-$1"})` |
+| 调试 HTTP/2 上游 | `app.dev.test enable://http2` |
+| 通过无认证 SOCKS5 转发 | `app.dev.test socks://127.0.0.1:1080` |
+| 请求前暂停 | `app.dev.test/api enable://breakRequest` |
+| 使用所选目录下的静态文件 | `app.dev.test/assets/ file://./` |
+| 本地文件缺失时请求原站 | `app.dev.test/assets/ xfile://./` |
+| 从查询参数生成模拟响应 | `app.dev.test/api tpl://({"id":"{id}"}) resType://json` |
+| 模板文件不存在时请求原站 | `app.dev.test/api xtpl://./reply.json` |
+| 模拟状态码、响应头和正文 | `app.dev.test/api rawfile://{reply.http}` |
+| 原始响应文件不存在时请求原站 | `app.dev.test/api xrawfile://./reply.http` |
+| 设置 HTTP/1.1 响应尾部字段 | `app.dev.test/api trailers://x-request-id=mock-42` |
+| 标注响应 IP，保持原路由 | `app.dev.test responseFor://192.0.2.8` |
+| 按请求范围引用规则集 | `app.dev.test/api reqRules://{api.rules}` |
+| 仅应用规则集中的响应操作 | `app.dev.test/api resRules://{reply.rules}` |
+| 按响应类型替换正文 | `app.dev.test/page htmlBody://{page.html}`、`jsBody://{app.js}`、`cssBody://{app.css}` |
+| 设置下载文件名 | `app.dev.test/export attachment://报表.csv` |
+| 保持当前协议并转发 | `app.dev.test/api/ //backend.dev.test/mock/` |
+| 当前路径跳过主机映射 | `app.dev.test/shared/ skip://host` |
+| 替换路径和查询串中的文字 | `app.dev.test pathReplace://v1=v2` |
+| 替换指定头字段的部分内容 | `app.dev.test headerReplace://res.Content-Type:html=plain` |
+| 设置浏览器标识和来源 | `app.dev.test ua://DevTest referer://https://app.dev.test/` |
+| 禁止缓存响应 | `app.dev.test/api cache://no-store` |
+
+普通目录转发保留剩余路径和查询串。使用 `^` 通配符或正则捕获时，目标仅拼入显式引用的捕获组。末尾的 `*` 只匹配一段路径，`**` 可以跨目录，`***` 也包含查询串。匹配多个方法可以并列写 `includeFilter://m:GET includeFilter://m:POST`。
+
+需要在建连失败时尝试原线路，可以使用 `xhost`、`xproxy`、`xhttps-proxy` 或 `xsocks`。普通规则不会自动绕过失败的代理。证书校验失败、上游明确拒绝 CONNECT 或已收到业务响应时不会重试。
+
+裸 IP 映射保留原域名的 Host 与 TLS 校验名称。`app.dev.test/shared 192.0.2.17/shared` 会继承请求协议，将 Host 和证书校验目标改为 IP，并保留后续路径与查询串。原站请求、这种 IP 路径映射和本机 WSS 热更新会传递 Cookie 与 Authorization，请只映射到可信服务。上游 CONNECT 握手不携带这些字段，普通跨站 URL 改写仍会移除它们。
+
+`enable://proxyHost` 允许主机映射和上游代理一起生效，上游地址需单独配置。`* proxy://127.0.0.1:12639 lineProps://proxyHostOnly` 只代理命中主机映射的请求。要让本机开发服务直连，可在这行追加 `excludeFilter://host=<local>`。普通 `excludeFilter://127.0.0.1` 检查网址中的主机，无法排除由域名映射到本机的服务。
+
+在 **规则资源** 保存内容后使用 `file://{name}`，用 `@{name}` 引用规则集。列表编辑对应资源内的行，优先级取引用位置。导入的文件保存为快照。静态目录由用户在本次会话选择，只选可以供调试页面访问的资源目录。
+
+`reqRules` 和 `resRules` 支持一层内嵌规则集，可同时引用多组。外层条件和内部规则都匹配时才会生效。`resRules` 会跳过修改目标地址、请求头或上传内容的操作。HTML 中的 `cssBody` 和 `jsBody` 会分别包上 style 和 script 标签。
+
+在「规则资源」中选择「模板响应」可使用 `{id}`、`{{id}}` 读取查询参数。缺失时保留占位符，同名参数会生成 JSON 数组。替换按原文进行，不自动转义 HTML 或 JSON。模板与原始响应支持内嵌文本和已选目录中的本地文件，暂不拉取远程文件。
+
+下面是 `reply.http` 的内容。状态行和响应头下方要留一个空行。二进制正文请直接引用资源目录里的文件。
+
+```http
+HTTP/1.1 409 Conflict
+Content-Type: application/json
+X-Request-Id: mock-42
+
+{"message":"资源已存在"}
+```
+
+在「规则资源」选定本地目录后，也可以使用 `trailers://./tail.txt`、`htmlBody://./page.html`、`cssBody://./theme.css` 和 `jsBody://./app.js`。正文文件只在响应类型匹配时读取。
+
+「请求详情 → 响应」单独列出尾部字段。HAR 使用 `_trailers` 扩展字段保留脱敏后的值。`responseFor` 支持逗号分隔的 IP，通过 `x-whistle-response-for` 传递，仅在显式配置该规则时写入。
+
+`reqScript://{name}`、`resScript://{name}` 和 `plugin://{name}` 在 QuickJS 内执行，脚本可读取脱敏的 `url`、`method`、`phase` 和响应阶段的 `statusCode`。例如 `if (phase === "res") rules.push("resHeaders://(x-env=dev)")`。仅接受当前阶段的改写指令。脚本环境没有 Node 或远程模块加载权限。
+
+### 请求、跳转与标记
+
+```txt
+app.test/api auth://{devAuth} forwardedFor://192.0.2.10
+app.test/old locationHref://replace:../new
+app.test/api style://color=@176640&bgColor=@e8f5ec&fontStyle=italic
+```
+
+- `auth` 使用 HTTP Basic。可直接写 `auth://dev:demo`，或将 `dev:demo` 放到名为 `devAuth` 的 Value 中。与 2.9.85 的实际行为一致，单独用户名不会自动补冒号，查询串和内嵌 JSON 也会整体编码。使用 `auth://./dev.json` 可以读取资源目录中的 `username`、`password` 字段。请勿把真实口令提交到仓库，也不要把认证文件放在 `file` 映射公开的路径。
+- `forwardedFor` 设置 `X-Forwarded-For`，填入 IP 或用反引号包住 `${clientIp}` 使用来访地址。
+- `locationHref` 返回一段浏览器跳转代码。相对路径按当前请求地址解析，`replace:` 会替换当前历史记录。需要 HTTP 302 时用 `redirect`。
+- `style` 标记网络列表中命中的请求。十六进制颜色以 `@` 开头，也可以用颜色名。
+
+### 保存报文
+
+在 **规则资源** 选择本次会话专用的输出目录。输出目录与资源目录不能互相包含，切换环境后需重新选择。
+
+```txt
+app.test/submit reqWrite://./request.json reqWriteRaw://./request.http
+app.test/submit resWrite://./reply.json resWriteRaw://./reply.http
+```
+
+`Write` 保存正文，`WriteRaw` 还保存起始行和头部。GET 等无请求体的方法和 204 等无响应体的状态只生成对应的 Raw 文件。文件名会拼接匹配条件之后的路径。比如 `app.test/api/ resWrite://./reply/` 命中 `/api/user/info.json`，201 响应会保存到 `reply/user/info.json.201`。200 响应不加状态码。若要固定文件名，可用 `$app.test/submit` 精确匹配。
+
+- **选择脱敏目录** 会过滤敏感字段。单份最多 24 MiB，收集中的副本合计最多 48 MiB，跳过多段表单。
+- **选择原文目录** 会将解压后的正文流式写入磁盘，保留查询和报文头中的原始值，可能含有登录凭据。此模式不改变历史记录、HAR 或 MCP 的脱敏策略。Raw 文件呈现代理处理后的 HTTP 报文，不能还原 TLS 密文或 HTTP 分块边界。
+
+默认保留重名文件。与 2.9.85 一样，`enable://forceReqWrite` 同时允许覆盖请求和响应文件。写入仅限选定目录，拒绝目录越界和可执行文件名。
+
+### 页面调试
+
+```txt
+app.test 127.0.0.1:8080 log://demo weinre://demo
+```
+
+通过本机代理刷新项目，打开 **网络请求 → 网络工具 → 页面调试**。`log` 收集控制台文本、对象和未处理错误，`weinre` 可在面板点选元素查看尺寸与样式。点 **打开 Weinre** 可以使用独立的 Weinre 2 客户端。客户端与页面分别使用独立通道，仅在本机调试窗口打开期间连接。
+
+页面调试支持映射到本地回环服务和本地模拟的 HTML、JavaScript，保留页面原有 CSP。简易面板每页保留最近 200 条日志，最多展示 300 个元素。
+
+### 插件变量与管道
+
+在规则资源创建名为 `format` 的数据管道，把以下规则写入编辑器。
+
+```txt
+%format.env=dev
+app.test/api %format=local pipe://format(preview)
+```
+
+```js
+if (phase === 'res' && typeof body === 'string') {
+  return body.replace('origin', pipeValue)
+}
+return null
+```
+
+同名脚本可以通过 `globalPluginVars` 读取全局字符串数组，通过 `pluginVars` 读取命中行上的数组。管道参数为 `pipeValue`。HTTP 文本阶段 `req` 和 `res` 接收正文字符串 `body`，返回新字符串或 `null` 原样通过。WebSocket 和隧道阶段 `wsSend`、`wsReceive`、`tunnelSend`、`tunnelReceive` 接收 `bytes`，返回字节数组或 `null`。每块最多 16 KiB，块边界与消息帧边界可能不同。这些是 QuickJS 脚本的参数。
+
+#### 本地 Node 插件
+
+在 **规则资源 → 加载本地插件** 选择包含 `package.json` 且已安装依赖的插件目录。包名形如 `whistle.demo`。插件在独立线程内以当前用户的系统权限运行，只加载可信的本地包。规则文本本身不能安装或启动外部模块。卸载、切换环境或退出应用会终止插件。
+
+```txt
+%demo.env=dev
+app.test/api %demo=local pipe://demo(preview)
+app.test/api whistle.demo://staging
+api.test sniCallback://demo(dev)
+```
+
+- `rulesServer`、`reqRulesServer`、`resRulesServer` 可以返回当前阶段的请求或响应改写规则。支持纯文本以及含 `rules` 和 `values` 的 JSON。`req.originalReq` 包含规则参数、插件变量、原始地址及请求头。
+- HTTP 支持 `reqRead`、`reqWrite`、`resRead`、`resWrite` 的 `request` 回调。WebSocket 与隧道支持 `wsReqRead`、`tunnelReqRead` 等对应的四个 `connect` 回调。WebSocket 插件处理解帧后的文本和二进制消息。
+- `sniCallback` 可以返回 PEM 证书与私钥。当前插件接口没有实现 Whistle 的插件管理页、远程安装、完整存储接口或所有辅助 API。
+
+### TLS 与站点证书
+
+```txt
+api.test tlsOptions://minVersion=TLSv1.2&maxVersion=TLSv1.3
+api.test sniCallback://choose(dev)
+```
+
+`tlsOptions` 设置上游连接。支持 TLS 1.2 和 1.3、密码套件、`servername`、CA、客户端证书与私钥或 PFX，保留服务端证书和原主机名校验。文件路径相对于已选定的资源目录，不从远端下载配置。
+
+`sniCallback` 用于已开启 HTTPS 调试的站点。在规则资源创建名为 `choose` 的站点证书脚本，读取 `servername` 和 `sniValue`，返回 `{cert:"site.crt",key:"site.key"}` 或 `null` 使用当前调试证书。证书需匹配站点、私钥及有效期。
 
 ## 网络请求
 
 - 选择请求查看概览、请求头、响应头和正文。文本会尝试按 JSON 格式化，图片可预览原始尺寸。
 - 右键请求可筛选域名、定位规则或创建规则。`Ctrl` 点选、`Shift` 连选后可批量复制地址。**暂停记录** 期间已启用的规则继续生效。
 - 保留最近 500 条记录。单份正文预览上限为 32 MiB，超过 64 KiB 的预览加密暂存，缓存总预算为 512 MiB。JSON 字段修改单独限制为 64 KiB。导出或分享前请检查敏感信息。
+
+打开 **网络请求 → 网络工具**，可以构造请求、查看 WebSocket 消息帧、设置断点、导入或导出 HAR 1.2。右键请求可编辑并重放。重放使用脱敏副本，必要时手动补齐字段。断点 60 秒后自动放行。HAR 包含可用的文本和栅格图片，导入只添加历史记录，超过 500 条时较早记录会被淘汰。
+
+手机代理仅在所选局域网网卡监听，扫码后按来源 IP 限定访问，一小时后关闭。仅在可信网络内使用。手机需要单独信任本机调试证书，结束后移除证书并关闭手机代理。忽略系统代理或固定证书的应用可能无法调试。
+
+### 上游选择与弱网模拟
+
+在规则资源导入 `route.pac`，使用 `app.test pac://{route.pac}`。也可在已选资源目录放置文件，使用 `pac://./route.pac`。上游 PAC 接收改写后的脱敏网址和主机名，显式代理优先。与主机映射组合时加 `enable://proxyHost`。支持 `DIRECT`、单个 `PROXY`、`HTTP`、`HTTPS`、`SOCKS` 或 `SOCKS5`，代理后可追加 `; DIRECT`。脚本限 512 KiB，在隔离环境中运行，支持域名、通配符和 IPv4 网段判断，暂不联网下载脚本或查询 DNS。
+
+`app.test reqSpeed://128 resSpeed://512 resDelay://300` 将 HTTP 上传和下载分别限制在 128 和 512 kbit/s，并延迟响应 300 毫秒。
+
+右键活动的 101 请求打开「消息帧」。发送和接收可分别暂停、放行一条、恢复或忽略。`enable://pauseSend|pauseReceive` 仅对有记录的连接暂停，清空或淘汰记录会恢复转发。`enable://ignoreSend` 和 `enable://ignoreReceive` 会在握手时关闭压缩协商。已经压缩的连接不支持中途忽略。暂停刷新只冻结列表。
+
+在「网络请求」选择 **WS**，点开 101 请求的 **消息帧**。可按方向、类型或内容筛选，选择一条展开 JSON、原文或十六进制。每条连接保留最近 200 条消息，清空消息不会断开连接。
+
+在活动连接中选择服务端或客户端，输入文本、JSON、Hex 或 Ping，按 `Ctrl+Enter` 发送。手动消息独立于暂停和忽略设置。「编辑重发」只填入草稿。脱敏或截断的消息不能直接重发。文本预览最多 8192 个字符，二进制预览最多 8192 字节，单次发送上限为 256 KiB，Ping 上限为 125 字节。
 
 ## Agent 接入（MCP）
 
@@ -74,6 +234,8 @@ $api.dev.test/user statusCode://200 resType://json resBody://({"id":1}) includeF
 1. Codex 用户复制界面生成的命令，在 PowerShell 执行一次并新开会话。其他客户端可合并界面提供的 JSON 配置。
 2. 让 Agent 调用 `wavelock_status`，核对当前环境、端口和权限。可以先让它检查某个网址会命中哪条规则。
 3. 写入规则时使用最新的 `profileId` 和 `revision`。涉及证书、系统代理、删除或导出等敏感操作需要桌面确认。
+
+`wavelock_debug_status` 和 `wavelock_frames` 可读取调试与消息转发状态。`wavelock_frame_flow`、`wavelock_compose`、`wavelock_replay`、`wavelock_breakpoint`、`wavelock_resume`、`wavelock_har_import`、`wavelock_har_export` 和 `wavelock_phone_proxy` 需要桌面确认。
 
 开发版入口为 `out/main/mcp.js`，通过本机管道连接正在运行的工作台。移动项目后请更新客户端配置。只向可信的本机客户端开放权限。
 
@@ -97,6 +259,7 @@ $api.dev.test/user statusCode://200 resType://json resBody://({"id":1}) includeF
 | --- | --- |
 | `npm run typecheck` | 检查 TypeScript 和 Vue 类型 |
 | `npm run test:rules` / `npm run test:mcp` | 分别验证规则和 MCP |
+| `npm run test:parity` | 核对路由、认证、跳转、响应以及目录和落盘内容。可选设置 `WAVELOCK_WHISTLE_REF` 为独立安装 Whistle 2.9.85 的目录（包含 `node_modules`），在单独进程里重新核对基准 |
 | `npm run build` / `npm start` | 构建到 `out/`，再启动预览 |
 | `npm run test:editor` / `npm run test:system` | 分别验证规则编辑和系统代理 |
 | `npm run package:win` | 生成 `release/WAVELOCK-<版本号>/` 便携目录 |

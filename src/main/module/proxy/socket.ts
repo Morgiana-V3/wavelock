@@ -1,6 +1,10 @@
-/** 在本机显式代理中透传 CONNECT 与 WebSocket。只记录握手结果，不读取隧道内部数据。 */
+/** 在本机显式代理中透传 CONNECT 与 WebSocket。仅解析已调试的 WebSocket 消息，普通隧道保持直通。 */
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http'
 import type { Duplex } from 'node:stream'
+import type { Plan } from '../engine/match'
+import { socketPipes } from '../engine/stream-hook'
+import { observeFrames } from '@/main/module/capture/frames'
+import { createFlow, type Flow } from './ws-flow'
 import { getErrorCode } from '@/main/lib/result'
 import { relay } from '@/main/module/relay'
 import { parseEndpoint } from '@/module/rule'
@@ -12,14 +16,29 @@ const reject = (socket: Duplex, status = 400) => {
 }
 
 /** 客户端断开或停止代理时主动释放对端，交接前将缓冲区中的首段报文按序写出。 */
-const bridge = (client: Duplex, server: Duplex, head: Buffer, extra?: Buffer) => {
+const bridge = (client: Duplex, server: Duplex, head: Buffer, plan: Plan, extra?: Buffer, flow?: Flow) => {
   client.once('close', () => server.destroy())
   server.once('close', () => client.destroy())
   client.on('error', () => server.destroy())
   server.on('error', () => client.destroy())
-  if (head.length) server.write(head)
-  if (extra?.length) client.write(extra)
-  client.pipe(server).pipe(client)
+  const forward = (from: Duplex, to: Duplex, first: Buffer | undefined, stages: (Duplex | undefined)[]) => {
+    let target = to
+    for (const stage of stages.reverse()) {
+      if (!stage) continue
+      stage.on('error', () => {
+        client.destroy()
+        server.destroy()
+      })
+      from.once('close', () => stage.destroy())
+      stage.pipe(target)
+      target = stage
+    }
+    if (first?.length) target.write(first)
+    from.pipe(target)
+  }
+  const type = extra === undefined ? 'tunnel' : 'ws'
+  forward(client, server, head, [flow?.send, ...socketPipes(plan, type, 'Req')])
+  forward(server, client, extra, [...socketPipes(plan, type, 'Res'), flow?.receive])
 }
 
 const handleTunnel = async (
@@ -58,7 +77,7 @@ const handleTunnel = async (
     ready = true
     client.write('HTTP/1.1 200 Connection Established\r\n\r\n')
     context.capture.finish(id, { status: 200 })
-    bridge(client, socket, head)
+    bridge(client, socket, head, plan)
   } catch (error) {
     return fail(getErrorCode(error) === 'ETIMEDOUT' ? 504 : 502)
   }
@@ -103,11 +122,20 @@ const forwardUpgrade = async (
     return reject(client, 508)
   const id = begin(context, request, url, plan)
   const controller = new AbortController()
-  const upstream = context.engine.upgrade(target, plan, {
-    signal: controller.signal,
-    method: 'GET',
-    headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket' }
-  })
+  const dropping = plan.flags('ignoreSend') || plan.flags('ignoreReceive')
+  if (dropping || plan.actions.some((op) => op.type === 'pipe' && op.hook?.native))
+    delete headers['sec-websocket-extensions']
+  const upstream = await context.engine
+    .upgrade(target, plan, {
+      signal: controller.signal,
+      method: 'GET',
+      headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket' }
+    })
+    .catch(() => undefined)
+  if (!upstream) {
+    context.capture.finish(id, { status: 502, error: 'WebSocket 请求配置无效' })
+    return reject(client, 502)
+  }
   let ready = false
   const fail = (status: number) => {
     if (ready) return
@@ -133,7 +161,20 @@ const forwardUpgrade = async (
     const fields = relay.filterHeaders(response.headers, isMapped ? 'mappedResponse' : 'pass')
     client.write(renderHeaders(fields), 'latin1')
     context.capture.finish(id, { status: 101 })
-    bridge(client, server, head, extra)
+    if (id) {
+      const send = observeFrames('send', (frame) => context.capture.storeFrame(id, frame))
+      const receive = observeFrames('receive', (frame) => context.capture.storeFrame(id, frame))
+      send(head)
+      receive(extra)
+      client.on('data', send)
+      server.on('data', receive)
+    }
+    let flow: Flow | undefined
+    if ((id || dropping) && response.headers['sec-websocket-accept']) {
+      flow = createFlow(plan.flags, !response.headers['sec-websocket-extensions'], !!id)
+      if (id) client.once('close', context.capture.bindFlow(id, flow))
+    }
+    bridge(client, server, head, plan, extra, flow)
   })
   upstream.end()
 }

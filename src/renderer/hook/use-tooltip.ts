@@ -10,7 +10,7 @@ const position = (tip: HTMLElement, anchor: HTMLElement) => {
   // 紧邻的配置图标共用右侧空位，小窗口回退到上下方时也不拦截其他行。
   const group = anchor.closest('[data-tips="group-right"]')
   const target = (group ?? anchor).getBoundingClientRect()
-  tip.style.pointerEvents = group ? 'none' : ''
+  tip.style.pointerEvents = group || anchor.hasAttribute('data-rule-preview') ? 'none' : ''
   const margin = 12
   const gap = 8
   const { width, height } = tip.getBoundingClientRect()
@@ -61,6 +61,7 @@ const useTooltip = () => {
   const update = () => {
     if (!anchor?.offsetWidth || !anchor.dataset.tip) return close()
     description.textContent = anchor.dataset.tip
+    bubble.classList.toggle('is-rule', anchor.hasAttribute('data-rule-preview'))
     position(bubble, anchor)
   }
 

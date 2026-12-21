@@ -48,7 +48,13 @@ import { pasteText } from '@/renderer/tool/input-menu'
 import { copy } from '@/renderer/tool/copy'
 import { setComment, type Rule, type RuleLine } from '@/module/rule'
 
-const props = defineProps<{ text: string; entries: RuleLine[]; errorLine?: number }>()
+const props = defineProps<{
+  text: string
+  entries: RuleLine[]
+  errorLine?: number
+  previews?: Map<number, { tip: string; warning: string }>
+  issues?: Record<number, string>
+}>()
 const emit = defineEmits<{
   change: [value: string, immediate: boolean]
   focusLine: [number: number | null]
@@ -100,7 +106,7 @@ const highlight = (ranges: Range<Decoration>[], rule: Rule, text: string, offset
       } else {
         const value = from + prefix + 3
         ranges.push(directive.range(from, value))
-        if (value < to && /^(?:host|(?:https?|socks)?proxy):\/\//i.test(word)) {
+        if (value < to && /^x?(?:host|socks|(?:https?-)?proxy):\/\//i.test(word)) {
           ranges.push(target.range(value, to))
         }
       }
@@ -116,12 +122,23 @@ const decorate = (view: EditorView) => {
   const end = doc.lineAt(view.viewport.to).number
   for (let number = start; number <= end; number++) {
     const line = doc.line(number)
+    const rule = rulesByLine.value.get(number)
+    const preview = props.previews?.get(rule?.row?.start ?? number)
+    const issue = props.issues?.[number]
+    const tip = issue ? '本行未执行 · ' + issue : preview?.tip
+    if (tip) {
+      ranges.push(
+        Decoration.line({
+          class: issue || preview?.warning ? 'has-warning' : '',
+          attributes: { 'data-tip': tip, 'data-rule-preview': '' }
+        }).range(line.from)
+      )
+    }
     if (number === props.errorLine) ranges.push(problemLine.range(line.from))
     if (/^\s*#/.test(line.text)) {
       ranges.push(mutedLine.range(line.from))
       continue
     }
-    const rule = rulesByLine.value.get(number)
     if (rule) highlight(ranges, rule, line.text, line.from)
   }
   return Decoration.set(ranges)
@@ -304,7 +321,9 @@ watch(
   }
 )
 
-watch([rulesByLine, () => props.errorLine], () => editor?.dispatch({ effects: refresh.of() }))
+watch([rulesByLine, () => props.errorLine, () => props.previews, () => props.issues], () =>
+  editor?.dispatch({ effects: refresh.of() })
+)
 
 onMounted(() => {
   editor = new EditorView({
@@ -420,6 +439,9 @@ defineExpose({ reveal, toggle })
       color: var(--subtle);
     }
     .rule-colors();
+    .cm-line.has-warning {
+      box-shadow: inset 2px 0 var(--danger);
+    }
     .cm-content .is-error {
       background: var(--alert);
       box-shadow: inset 2px 0 var(--danger);

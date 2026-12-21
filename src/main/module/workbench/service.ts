@@ -1,3 +1,9 @@
+/** 诊断工具共享当前工作台的规则、会话记录和用户选定范围。 */
+import { createBreaks } from '../debug/break'
+import { overlaps } from '../engine/save'
+import { archive, restore } from '../debug/archive'
+import { replay, compose } from '../debug/compose'
+import type { DebugCommand, DebugResult } from '@/module/debug'
 /** 协调本机代理、独立窗口与临时手机共享的生命周期。 */
 import type { DetailSide } from '@/type/traffic'
 import { limit } from '@/config/limit'
@@ -74,6 +80,7 @@ const createWorkbench = async (options: Options) => {
     profiles: settings.profiles,
     activeId: settings.activeId,
     proxy: {
+      pending: breaks.state().pending.length,
       system: system.state,
       port: proxy?.port ?? settings.port,
       isRunning: Boolean(proxy),
@@ -82,6 +89,7 @@ const createWorkbench = async (options: Options) => {
     },
     ruleRevision: settings.ruleRevision,
     ruleText: settings.ruleText,
+    ruleIssues: settings.engine.ruleIssues,
     rules: settings.getRules(),
     requests: capture.getRequests(),
     isPaused: capture.isPaused,
@@ -107,6 +115,82 @@ const createWorkbench = async (options: Options) => {
   }
 
   const capture = createCapture(schedule)
+  const breaks = createBreaks(schedule)
+  let directory: string | undefined
+  const debug = async (command: DebugCommand & { path?: string }): Promise<DebugResult> => {
+    switch (command.kind) {
+      case 'plugin':
+        if (command.remove) settings.engine.unload(command.remove)
+        else if (command.path) await settings.engine.loadPlugin(command.path)
+        settings.refreshPlugins()
+        await certificate.syncRules()
+        proxy?.refresh()
+        await system.refresh()
+        schedule()
+        break
+      case 'pages':
+        return { pages: settings.engine.pages.inspect(command.id, command.highlight, command.clear) }
+      case 'directory': {
+        const path = command.clear ? undefined : command.path
+        const other = command.output ? directory : settings.engine.output?.root
+        if (path && other && (await overlaps(path, other)))
+          throw problem('DIRECTORY', '报文输出与资源映射需要使用互不包含的目录。')
+        if (command.output) settings.engine.setOutput(path, command.original)
+        else directory = path
+        break
+      }
+      case 'break':
+        breaks.set(command)
+        break
+      case 'release':
+        breaks.release(command)
+        break
+      case 'frames': {
+        const flow = capture.getFlow(command.id)
+        if (command.stateOnly) return { flow }
+        const frames = capture.getFrames(command.id)
+        if (command.after === (frames.at(-1)?.seq ?? 0)) return { flow }
+        const index = command.after ? frames.findIndex((item) => item.seq === command.after) : -1
+        if (index < 0) return { frames, flow }
+        return { frames: frames.slice(index + 1), appendFrames: true, flow }
+      }
+      case 'sendFrame':
+        capture.sendFrame(command.id, command.message)
+        return { flow: capture.getFlow(command.id) }
+      case 'clearFrames':
+        capture.clearFrames(command.id)
+        return {}
+      case 'flow':
+        return { flow: capture.controlFlow(command.id, command.direction, command.mode) }
+      case 'compose':
+      case 'replay':
+        return compose(
+          command.kind === 'compose' ? command.input : await replay(capture, command.id),
+          capture,
+          settings.engine,
+          settings.getRules(),
+          proxy?.port ?? 0,
+          directory
+        )
+      case 'archive':
+        return archive(capture, command.ids)
+      case 'import':
+        return restore(capture, command.data)
+      case 'lan':
+        if (!proxy) throw problem('NO_PROXY', '请先启动本机代理。')
+        await proxy.startLan(command.address, certificate.publicRoot)
+        break
+    }
+    return {
+      ...breaks.state(),
+      directory,
+      output: settings.engine.output?.root,
+      plugins: settings.engine.plugins,
+      original: settings.engine.output?.original,
+      writeFailures: settings.engine.output?.failed,
+      lan: proxy?.lanState() ?? null
+    }
+  }
 
   const notify = (message: string) => {
     notice = message
@@ -154,6 +238,7 @@ const createWorkbench = async (options: Options) => {
       capture,
       engine: settings.engine,
       getRules: settings.getRules,
+      getDirectory: () => directory,
       onError: (message) => {
         if (active === target) {
           notify(message)
@@ -207,6 +292,7 @@ const createWorkbench = async (options: Options) => {
       capture,
       engine: settings.engine,
       getRules: settings.getRules,
+      getDirectory: () => directory,
       onChange: schedule
     })
     if (active !== target) return mobile.close()
@@ -218,6 +304,8 @@ const createWorkbench = async (options: Options) => {
     if (proxy) return
     const service = await openProxy({
       getSystemPac: system.getPac,
+      breaks,
+      getDirectory: () => directory,
       onExtensionChange: schedule,
       port: isAutomatic ? 0 : settings.port,
       capture,
@@ -282,6 +370,7 @@ const createWorkbench = async (options: Options) => {
         return
       case 'stopProxy':
         await system.disable()
+        breaks.clear()
         certificate.disable()
         proxy?.close()
         proxy = undefined
@@ -297,6 +386,7 @@ const createWorkbench = async (options: Options) => {
         return target.browser.reload()
       }
       case 'clear':
+        settings.engine.pages.clear()
         return capture.clear()
       case 'pause':
         return capture.toggle()
@@ -330,7 +420,16 @@ const createWorkbench = async (options: Options) => {
         await settings.update(command)
         // 重命名环境等操作未改变生效的原文，保留现有连接。
         if (previous === settings.activeId && version === settings.engine.version) return
-        if (previous !== settings.activeId) proxy?.edits.clear()
+        if (previous !== settings.activeId) {
+          directory = undefined
+          settings.engine.setOutput()
+          settings.engine.unload()
+          settings.refreshPlugins()
+          settings.engine.pages.clear()
+          breaks.set({ kind: 'break', stage: 'off', match: '' })
+          proxy?.edits.clear()
+          await proxy?.startLan(undefined, certificate.publicRoot)
+        }
         await certificate.syncRules()
         proxy?.refresh()
         await system.refresh()
@@ -364,6 +463,7 @@ const createWorkbench = async (options: Options) => {
   const dispose = () => {
     isDisposed = true
     clearTimeout(timer)
+    breaks.clear()
     settings.close()
     system.dispose()
     certificate.dispose()
@@ -374,6 +474,8 @@ const createWorkbench = async (options: Options) => {
   }
 
   return {
+    debug,
+    pages: settings.engine.pages,
     preview: settings.preview,
     inspect: settings.engine.inspect,
     snapshot,

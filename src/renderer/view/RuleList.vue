@@ -71,6 +71,14 @@
         <div class="toolbar">
           <button
             class="tool-btn"
+            aria-label="规则资源"
+            data-tip="Values、脚本和本地映射"
+            @click="resources = true"
+          >
+            <Database :size="16" />
+          </button>
+          <button
+            class="tool-btn"
             aria-label="规则文本用法"
             aria-haspopup="dialog"
             data-tip="用空格或 Tab 分隔地址和操作。点击查看规则示例和快捷键。"
@@ -124,6 +132,8 @@
         ref="editor"
         :text="text"
         :entries="entries"
+        :previews="isDirty ? undefined : previews"
+        :issues="isDirty ? undefined : state.ruleIssues"
         :error-line="issue?.line"
         @change="change"
         @save="save()"
@@ -212,7 +222,7 @@
             </span>
           </div>
           <article
-            v-for="{ rule, line, summary } in filtered"
+            v-for="{ rule, line, summary, preview } in filtered"
             :key="rule.id"
             class="row rule-item"
             @contextmenu="ruleMenu($event, rule, line, summary.detail)"
@@ -229,7 +239,9 @@
             ></button>
             <button
               class="condition"
-              :data-tip="displaySource(rule) + ' · ' + scopeLabel(rule)"
+              :data-tip="preview.tip"
+              data-rule-preview
+              :aria-description="preview.tip"
               :disabled="isBusy || isDirty"
               @click="emit('edit', rule)"
             >
@@ -240,6 +252,12 @@
                 {{ rule.method }}
               </span>
               <span class="value">{{ displaySource(rule) }}</span>
+              <CircleAlert
+                v-if="preview.warning && !rule.row?.unsupported?.length"
+                class="rule-warning"
+                :size="14"
+                aria-label="规则提醒"
+              />
             </button>
             <ArrowRight
               :size="14"
@@ -248,7 +266,8 @@
             <div class="result">
               <span
                 class="value"
-                :data-tip="summary.detail"
+                :data-tip="preview.tip"
+                data-rule-preview
               >
                 {{ summary.target }}
               </span>
@@ -262,10 +281,16 @@
                   :key="item.key"
                   type="button"
                   class="option-btn"
+                  :class="{ 'is-warning': item.key === 'unsupported' }"
                   @contextmenu="optionMenu($event, rule, line, item)"
                   :aria-label="'编辑' + item.label"
                   :aria-description="item.tip"
-                  :data-tip="item.tip"
+                  :data-tip="
+                    preview.warning && (item.key === 'unsupported' || item.key === 'filter')
+                      ? preview.tip
+                      : item.tip
+                  "
+                  :data-rule-preview="preview.warning ? '' : undefined"
                   :disabled="isBusy || isDirty"
                   @click="emit('edit', rule)"
                 >
@@ -315,6 +340,12 @@
         </div>
       </template>
     </div>
+    <RuleResources
+      v-if="resources"
+      :text="text"
+      @change="(value) => change(value, true)"
+      @close="resources = false"
+    />
     <RuleHelp
       v-if="isHelpOpen"
       @close="isHelpOpen = false"
@@ -375,13 +406,15 @@ import ConfirmDialog from '@/renderer/component/ConfirmDialog.vue'
 import Tooltip from '@/renderer/component/Tooltip.vue'
 import { workbench } from '@/renderer/store/workbench'
 import { openMenu, items, copyItem } from '@/renderer/tool/menu'
-import { scopeLabel, summarizeRule } from '@/renderer/tool/rule'
+import { rulePreview, summarizeRule } from '@/renderer/tool/rule'
 import { createDraft } from '@/renderer/tool/traffic'
 import { getHttpsSite } from '@/module/https'
 import { useHttps } from '@/renderer/hook/use-https'
 import { useRuleText } from '@/renderer/hook/use-rule-text'
 import RuleEditor from './RuleEditor.vue'
 import RuleCheck from './RuleCheck.vue'
+import { Database } from 'lucide-vue-next'
+import RuleResources from './RuleResources.vue'
 import RuleHelp from './RuleHelp.vue'
 import RuleImport from './RuleImport.vue'
 
@@ -402,6 +435,7 @@ type Mode = (typeof modes)[number]['key']
 const mode = ref<Mode>('split')
 const onlyEnabled = ref(false)
 const selectedLine = ref<number | null>(null)
+const resources = ref(false)
 const isHelpOpen = ref(false)
 const isImporting = ref(false)
 const isChecking = ref(false)
@@ -412,7 +446,7 @@ const enabled = computed(() => rules.value.filter((rule) => rule.isEnabled).leng
 const missing = computed(() => {
   if (!state.value?.proxy.isRunning) return []
   return rules.value.filter((rule) => {
-    if (!rule.isEnabled || rule.row?.unsupported?.length || rule.action.kind === 'skip' || !needsWindow(rule))
+    if (!rule.isEnabled || rule.row?.inactive || rule.action.kind === 'skip' || !needsWindow(rule))
       return false
     const site = getHttpsSite(rule.site)
     return Boolean(site && !isInspecting(site))
@@ -424,7 +458,14 @@ const optionIcons = {
   filter: ListFilter,
   extra: SlidersHorizontal
 }
-const rows = computed(() => entries.value.map((entry) => ({ ...entry, summary: summarizeRule(entry.rule) })))
+const rows = computed(() =>
+  entries.value.map((entry) => ({
+    ...entry,
+    summary: summarizeRule(entry.rule),
+    preview: rulePreview(entry.rule)
+  }))
+)
+const previews = computed(() => new Map(rows.value.map(({ line, preview }) => [line, preview])))
 const filtered = computed(() => {
   const search = query.value.trim().toLowerCase()
   return rows.value.filter(({ rule, summary }) => {
@@ -831,6 +872,10 @@ defineExpose({ locate, hasDraft, mode, navigate })
       text-decoration: underline;
       text-underline-offset: 3px;
     }
+    .rule-warning {
+      flex-shrink: 0;
+      color: var(--danger);
+    }
     .arrow {
       color: var(--subtle);
     }
@@ -841,6 +886,9 @@ defineExpose({ locate, hasDraft, mode, navigate })
     }
     .option-btn {
       .icon-btn();
+      &.is-warning {
+        color: var(--danger);
+      }
       width: 22px;
       min-height: 22px;
       border-radius: 5px;

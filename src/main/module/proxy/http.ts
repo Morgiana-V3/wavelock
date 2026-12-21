@@ -2,6 +2,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { getErrorCode, isCertificateError } from '@/main/lib/result'
 import { checkSite } from '@/module/https'
+import { Readable } from 'node:stream'
+import { setLength } from '@/main/module/engine/fields'
+import { limit } from '@/config/limit'
+import { readBuffer, decode } from '@/main/module/engine/transform'
 import { begin, resolveRequest, isLoop, parseRequest, type Context } from './context'
 import { createPac } from './pac'
 import { createPreview } from './preview'
@@ -60,8 +64,17 @@ const forwardHttp = async (
 ) => {
   const url = siteUrl ?? parseRequest(request)
   if (!url) return localPage(context, request, response)
+  if (await context.engine.pages.handle(url, request, response)) return
   const method = request.method ?? 'GET'
-  const { plan, target, isMapped, headers, project } = await resolveRequest(context, request, url)
+  let resolved = await resolveRequest(context, request, url)
+  let body: Buffer | undefined
+  const points = context.breaks
+  const pauseRequest = points && (points.matches(url, 'request') || resolved.plan.flags('breakRequest'))
+  if (resolved.plan.needsBody || pauseRequest) {
+    body = await readBuffer(request, limit.uploadBytes)
+    resolved = await resolveRequest(context, request, url, await decode(body, request.headers))
+  }
+  const { plan, target, isMapped, headers, project } = resolved
   if (response.destroyed) return
   const { capture, port } = context
   const id = begin(context, request, url, plan)
@@ -93,9 +106,27 @@ const forwardHttp = async (
   if (id) {
     const preview = createPreview(request.headers)
     // 创建上游前先暂停，避免等待连接或延迟指令时提前消费请求体。
-    request.pause()
-    request.on('data', preview.write)
-    request.once('end', () => capture.setRequestBody(id, preview.read()))
+    if (body) {
+      preview.write(body)
+      capture.setRequestBody(id, preview.read())
+    } else {
+      request.pause()
+      request.on('data', preview.write)
+      request.once('end', () => capture.setRequestBody(id, preview.read()))
+    }
+  }
+  if (pauseRequest && body) {
+    const decision = await points.wait(
+      url,
+      'request',
+      controller.signal,
+      body.length <= limit.editBytes && !headers['content-encoding'] ? body.toString() : undefined
+    )
+    if (decision?.abort) return fail(403, '请求已在断点终止')
+    if (decision?.body !== undefined) {
+      body = Buffer.from(decision.body)
+      setLength(headers, body)
+    }
   }
   const edit = siteUrl && !plan.hidden ? context.findEdit?.(siteUrl, method) : undefined
   if (siteUrl?.origin === checkSite && !plan.mapped) {
@@ -124,7 +155,9 @@ const forwardHttp = async (
     })
     return
   }
-  const localReply = plan.actions.some((op) => ['statusCode', 'redirect', 'file'].includes(op.type))
+  const localReply = plan.actions.some(
+    (op) => ['statusCode', 'redirect'].includes(op.type) || (op.asset && !op.raw.startsWith('x'))
+  )
   if (
     !localReply &&
     (isLoop(target, plan, port) ||
@@ -137,11 +170,15 @@ const forwardHttp = async (
     delete headers['if-none-match']
   }
   try {
-    const incoming = await context.engine.send(target, {
+    let incoming = await context.engine.send(target, {
+      request,
+      onStyle: (style) => capture.style(id, style),
+      pages: context.engine.pages,
+      directory: context.getDirectory?.(),
       method,
       headers,
       signal: controller.signal,
-      body: request,
+      body: body ?? request,
       plan
     })
     incoming.on('error', handleError)
@@ -151,6 +188,36 @@ const forwardHttp = async (
       const redirect = URL.parse(incoming.headers.location, target)
       if (redirect && redirect.origin === project.target.origin && !redirect.username && !redirect.password) {
         incoming.headers.location = project.site.origin + redirect.pathname + redirect.search + redirect.hash
+      }
+    }
+    if (points && (points.matches(url, 'response') || plan.flags('breakResponse'))) {
+      const fields = incoming.headers
+      const editable =
+        Number(fields['content-length']) <= limit.editBytes &&
+        !fields['content-encoding'] &&
+        /text|json|xml/i.test(fields['content-type'] ?? '')
+      const bytes = editable ? await readBuffer(incoming, limit.editBytes) : undefined
+      const decision = await points.wait(
+        url,
+        'response',
+        controller.signal,
+        bytes?.toString(),
+        incoming.statusCode
+      )
+      if (decision?.abort) {
+        incoming.destroy()
+        return fail(403, '响应已在断点终止')
+      }
+      if (decision?.status) incoming.statusCode = decision.status
+      if (bytes || decision?.body !== undefined) {
+        incoming.destroy()
+        const data = decision?.body !== undefined ? Buffer.from(decision.body) : bytes!
+        setLength(fields, data)
+        incoming = Object.assign(Readable.from([data]), {
+          headers: fields,
+          statusCode: incoming.statusCode,
+          trailerPlan: incoming.trailerPlan
+        })
       }
     }
     await sendResponse({ incoming, response, capture, id, isMapped, edit })

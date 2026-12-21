@@ -18,6 +18,7 @@ import {
 import type { Snapshot } from '@/module/workbench'
 import { openPipe } from './pipe'
 import { confirmText } from './prompt'
+import { debugInput } from '@/module/debug'
 import { prepareCommand } from './command'
 import { summary, query } from './query'
 
@@ -87,6 +88,27 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
         throw problem('READ_ONLY', '当前仅允许读取，请由用户在「Agent 接入」切换到可操作。')
     }
     check()
+    if (call.name === 'frames') {
+      const { frames = [], flow } = await workbench.debug({ kind: 'frames', id: call.input.id })
+      const offset = call.input.offset ?? 0
+      return {
+        total: frames.length,
+        flow,
+        items: frames
+          .slice(offset, offset + Math.min(16, call.input.limit ?? 10))
+          .map((item) => (item.type === 'text' ? item : { ...item, hex: undefined, text: '' }))
+      }
+    }
+    if (call.name === 'debug_status') {
+      const { stage, match, pending, lan } = await workbench.debug({ kind: 'state' })
+      return {
+        stage,
+        match,
+        pending: pending?.map(({ body, ...rest }) => rest),
+        phoneActive: !!lan,
+        isPaired: lan?.isPaired
+      }
+    }
     if (access === 'read' && call.name !== 'rules_text') {
       const view = call.name === 'status' ? await ask({ action: 'inspect', title }, signal) : undefined
       check()
@@ -105,6 +127,51 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
         const view = await ask({ action: 'navigate', title, navigation: call.input }, signal)
         check()
         return { view }
+      }
+      const kinds: Record<string, string> = {
+        frame_flow: 'flow',
+        replay: 'replay',
+        compose: 'compose',
+        breakpoint: 'break',
+        resume: 'release',
+        phone_proxy: 'lan',
+        har_import: 'import',
+        har_export: 'archive'
+      }
+      if (Object.hasOwn(kinds, call.name)) {
+        const action = debugInput.parse(
+          call.name === 'compose'
+            ? { kind: 'compose', input: call.input }
+            : { ...call.input, kind: kinds[call.name] }
+        )
+        const detail =
+          call.name === 'compose'
+            ? call.input.method + ' ' + call.input.url
+            : call.name === 'replay'
+              ? before.requests.find((r) => r.id === call.input.id)?.url
+              : call.name === 'phone_proxy'
+                ? (call.input.address ?? '停止共享')
+                : call.name === 'har_import'
+                  ? '导入历史记录，可能淘汰较早请求。'
+                  : JSON.stringify(call.input).slice(0, 300)
+        await ask({ action: 'confirm', title, detail }, signal)
+        check()
+        const now = workbench.snapshot()
+        if (before.activeId !== now.activeId || before.ruleRevision !== now.ruleRevision)
+          throw problem('STALE_RULES', '规则已改变。')
+        const result = await workbench.debug(action)
+        check()
+        if (result.data && result.data.length > 180000)
+          throw problem('TOO_LARGE', '数据过大，请在工作台查看。')
+        return {
+          id: result.id,
+          status: result.status,
+          count: result.count,
+          data: result.data,
+          stage: result.stage,
+          flow: result.flow,
+          phoneActive: !!result.lan
+        }
       }
       const command = call.name === 'rules_text' ? undefined : await prepareCommand(workbench, before, call)
       const confirm =

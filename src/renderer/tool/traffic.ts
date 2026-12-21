@@ -9,6 +9,7 @@ export const labels: Record<Resource, string> = {
   script: '脚本',
   style: '样式',
   image: '图片',
+  ws: 'WS',
   other: '其他'
 }
 export { filters, createConditions, isHttpsRequest, selectRequests, isFailed } from '@/tool/traffic'

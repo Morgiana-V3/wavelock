@@ -1,5 +1,6 @@
 /** 限制调用方为工作台主框架，在进程边界校验全部输入。 */
-import { ipcMain, type IpcMainInvokeEvent, type BrowserWindow } from 'electron'
+import { debugInput } from '@/module/debug'
+import { dialog, ipcMain, type IpcMainInvokeEvent, type BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { limit } from '@/config/limit'
 import { channel } from '@/config/channel'
@@ -8,6 +9,7 @@ import type { Agent } from '@/main/module/mcp'
 import { control } from '@/module/mcp'
 import { commandSchema } from '@/module/workbench'
 import type { Workbench } from './service'
+import { openInspector } from './weinre'
 
 /** 在本地工作台挂载有限的命令集合。 */
 const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent) => {
@@ -28,6 +30,37 @@ const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent
     window.maximize()
   }
 
+  ipcMain.handle(channel.debug, (event, input: unknown) =>
+    reply('debug', async () => {
+      check(event)
+      const command = debugInput.parse(input)
+      if (command.kind === 'plugin' && !command.remove) {
+        const result = await dialog.showOpenDialog(window, {
+          title: '仅选择可信的 whistle.* 插件包目录，将以当前用户身份运行 Node 代码',
+          properties: ['openDirectory']
+        })
+        if (result.canceled || !result.filePaths[0]) return workbench.debug({ kind: 'state' })
+        return workbench.debug({ ...command, path: result.filePaths[0] })
+      }
+      if (command.kind === 'weinre') {
+        await openInspector(window, workbench.pages, command.id)
+        return {}
+      }
+      if (command.kind === 'directory' && !command.clear) {
+        const selected = await dialog.showOpenDialog(window, {
+          title: command.output
+            ? command.original
+              ? '选择原文输出目录（可能含账号凭据，仅限本次会话）'
+              : '选择本次调试的脱敏报文目录'
+            : '选择允许规则映射的资源目录',
+          properties: ['openDirectory']
+        })
+        if (selected.canceled || !selected.filePaths[0]) return workbench.debug({ kind: 'state' })
+        return workbench.debug({ ...command, path: selected.filePaths[0] })
+      }
+      return workbench.debug(command)
+    })
+  )
   ipcMain.handle(channel.mcp, (event, input: unknown) =>
     reply('mcp', () => {
       check(event)
@@ -85,6 +118,7 @@ const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent
     })
   )
   return () => {
+    ipcMain.removeHandler(channel.debug)
     ipcMain.removeHandler(channel.mcp)
     ipcMain.removeHandler(channel.snapshot)
     ipcMain.removeHandler(channel.preview)

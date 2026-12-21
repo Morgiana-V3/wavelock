@@ -1,6 +1,6 @@
 /** 工作台只接收经过筛选的摘要，正文按需获取。 */
 export type Source = 'desktop' | 'phone' | 'proxy'
-export type Resource = 'api' | 'document' | 'script' | 'style' | 'image' | 'other'
+export type Resource = 'api' | 'document' | 'script' | 'style' | 'image' | 'ws' | 'other'
 export type RuleKind = 'native' | 'mock' | 'forward' | 'host' | 'observe' | 'skip'
 export type Fields = Record<string, string>
 /** 区分原始文本和采集端的缺失原因，避免对说明文字执行 JSON 解析。 */
@@ -11,6 +11,7 @@ export type BodyPreview = { reason: PreviewReason } | { image: string }
 export type PreviewSource = string | BodyPreview
 
 export type Traffic = {
+  style?: { color?: string; backgroundColor?: string; fontStyle?: string; fontWeight?: string }
   id: string
   source: Source
   method: string
@@ -38,6 +39,8 @@ export type TrafficDetail = {
   requestHeaders: Fields
   requestBody: string
   responseHeaders: Fields
+  responseTrailers?: Fields
+  trailerOmitted?: string[]
   responseBody: string
   /** 仅选中后读取，图片字节不进入请求列表、导出或 Agent 工具。 */
   requestPreview?: BodyPreview

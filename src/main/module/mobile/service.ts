@@ -18,6 +18,7 @@ type Options = {
   isDemo?: boolean
   engine?: RuleEngine
   getRules: () => Rule[]
+  getDirectory?: () => string | undefined
   capture: Capture
   onChange: () => void
 }
@@ -44,7 +45,16 @@ const reject = (response: ServerResponse, status: number, message: string) => {
 }
 
 /** 绑定指定接口，创建一台手机专用的 H5 调试入口。 */
-const openMobile = async ({ address, url, isDemo, capture, engine: shared, getRules, onChange }: Options) => {
+const openMobile = async ({
+  address,
+  url,
+  isDemo,
+  capture,
+  engine: shared,
+  getRules,
+  getDirectory,
+  onChange
+}: Options) => {
   if (!isLoopback(url)) throw problem('LOCAL_ONLY', '仅本机开发页面支持手机共享。')
   const engine = shared ?? createEngine()
   const pair = createPair(onChange)
@@ -79,13 +89,16 @@ const openMobile = async ({ address, url, isDemo, capture, engine: shared, getRu
     )
     if (!shared) await engine.apply(formatRuleText(getRules()))
     const evaluated = isDemo ? new URL(target.pathname + target.search, 'http://' + demoHost) : target
+    const directory = getDirectory?.()
     const plan = await inspectRequest(
       engine,
       getRules(),
       evaluated,
       method,
       headers,
-      request.socket.remoteAddress
+      request.socket.remoteAddress,
+      body.toString(),
+      directory
     )
     const { rule } = plan
     const id = plan.hidden
@@ -105,6 +118,8 @@ const openMobile = async ({ address, url, isDemo, capture, engine: shared, getRu
     }
 
     const result = await relay.respond({
+      onStyle: (style) => capture.style(id, style),
+      directory,
       url: isDemo && plan.mapped ? evaluated : target,
       headers,
       method,

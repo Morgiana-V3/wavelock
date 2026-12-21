@@ -15,6 +15,7 @@ type Options = {
   capture: Capture
   engine: RuleEngine
   getRules: () => Rule[]
+  getDirectory?: () => string | undefined
   onError: (message: string) => void
   onToolsChange: () => void
   onClose: () => void
@@ -27,6 +28,7 @@ const openBrowser = async ({
   capture,
   engine,
   getRules,
+  getDirectory,
   onError,
   onClose,
   onToolsChange
@@ -101,6 +103,7 @@ const openBrowser = async ({
       capture,
       engine,
       getRules,
+      getDirectory,
       onError
     })
   } catch (error) {

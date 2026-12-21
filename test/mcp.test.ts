@@ -59,6 +59,8 @@ const fixture = () => {
     }
   }
   const workbench: Workbench = {
+    pages: engine.pages,
+    debug: vi.fn(async () => ({})),
     run: vi.fn(async () => undefined),
     snapshot: () => state,
     inspect: engine.inspect,

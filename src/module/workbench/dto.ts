@@ -84,6 +84,7 @@ export type Snapshot = {
   /** 本次 HTTPS 调试内暂存的字段改动 */
   responseEdits: ResponseEdit[]
   proxy: {
+    pending?: number
     system: 'direct' | 'manual' | null
     isRunning: boolean
     port: number
@@ -93,6 +94,7 @@ export type Snapshot = {
   /** 当前环境的所有规则 */
   ruleRevision: number
   ruleText: string | null
+  ruleIssues?: Record<number, string>
   rules: Rule[]
   /** 由旧到新的会话摘要，不含正文 */
   requests: Traffic[]
@@ -114,6 +116,9 @@ export type Desktop = {
   /** 获取初始快照，支持重载桌面界面 */
   snapshot: () => Promise<Result<Snapshot>>
   /** 执行一项已声明的桌面动作 */
+  debug: (
+    command: import('@/module/debug').DebugCommand
+  ) => Promise<Result<import('@/module/debug').DebugResult>>
   run: (command: Command) => Promise<Result<null>>
   /** 预览使用独立的规则快照，不改动生效规则。 */
   preview: (text: string) => Promise<Result<Rule[]>>

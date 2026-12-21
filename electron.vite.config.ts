@@ -1,5 +1,6 @@
 /** 桌面端与 MCP 使用独立入口，主进程内联依赖，便携版无需安装 Node。 */
 import { resolve } from 'node:path'
+import { copyFileSync } from 'node:fs'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'electron-vite'
 
@@ -33,6 +34,10 @@ export default defineConfig({
       {
         name: 'wavelock-main-resources',
         writeBundle(options) {
+          copyFileSync(
+            resolve('src/main/module/engine/weinre-worker.cjs'),
+            resolve(options.dir ?? 'out/main', 'weinre-worker.cjs')
+          )
           if (process.platform === 'win32') buildSystemProxy(options.dir ?? 'out/main')
         }
       }

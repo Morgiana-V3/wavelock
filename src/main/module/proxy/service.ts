@@ -1,4 +1,5 @@
 /** 本机显式代理。只监听回环接口，不安装证书，也不接管系统网络。 */
+import { openLan } from '../mobile/proxy'
 import { createServer } from 'node:http'
 import type { SiteIdentity, ConnectionEvents } from '@/main/module/certificate'
 import { createEngine, type RuleEngine } from '@/main/module/engine'
@@ -111,7 +112,36 @@ const openProxy = async (
   server.on('upgrade', (request, client, head) => {
     if (!sync.accept(request, client, head)) handleUpgrade(context, request, client, head)
   })
+  let lan: Awaited<ReturnType<typeof openLan>> | undefined
+  let lanInspection: ReturnType<typeof createInspection> | undefined
+  let identitiesNow: SiteIdentity[] = []
+  let eventsNow: ConnectionEvents | undefined
+  const stopLan = () => {
+    lan?.close()
+    lan = undefined
+    lanInspection?.close()
+    lanInspection = undefined
+  }
+  const startLan = async (address: string | undefined, root: () => Buffer) => {
+    stopLan()
+    if (!address) return
+    if (!eventsNow || !identitiesNow.length) throw problem('NO_HTTPS', '请先在 HTTPS 范围中选择调试域名。')
+    const phone = createInspection({ ...context, phone: true }, identitiesNow, eventsNow)
+    lanInspection = phone
+    try {
+      const service = await openLan(address, context, () => lanInspection, root)
+      if (isClosed || lanInspection !== phone) service.close()
+      else lan = service
+    } catch (error) {
+      phone.close()
+      if (lanInspection === phone) lanInspection = undefined
+      throw error
+    }
+  }
   const stopHttps = () => {
+    stopLan()
+    identitiesNow = []
+    eventsNow = undefined
     local?.close()
     local = undefined
     inspection?.close()
@@ -138,6 +168,9 @@ const openProxy = async (
         throw problem('SITE_CONFLICT', '本地 HTTPS 地址与选中的站点冲突。')
       if (inspection) inspection.update(upstream)
       else inspection = createInspection(context, upstream, events)
+      identitiesNow = upstream
+      eventsNow = events
+      lanInspection?.update(upstream)
       const nextSites = upstream.map((item) => item.site)
       if (local !== nextLocal) local?.close()
       local = nextLocal
@@ -148,7 +181,11 @@ const openProxy = async (
       const renew = (items: SiteIdentity[]) => {
         for (const item of items) {
           if (local && item.site === localSite) local.renew(item)
-          else inspection?.renew(item)
+          else {
+            inspection?.renew(item)
+            lanInspection?.renew(item)
+            identitiesNow = identitiesNow.map((v) => (v.site === item.site ? item : v))
+          }
         }
       }
       return { close: stopHttps, preview: local?.preview, renew }
@@ -158,6 +195,7 @@ const openProxy = async (
     }
   }
   const close = () => {
+    engine.pages.clear()
     if (!options.engine) engine.close()
     isClosed = true
     sync.close()
@@ -172,6 +210,8 @@ const openProxy = async (
     port: context.port,
     close,
     startHttps,
+    startLan,
+    lanState: () => lan?.snapshot() ?? null,
     edits,
     getExtension: sync.getExtension,
     refresh: () => {

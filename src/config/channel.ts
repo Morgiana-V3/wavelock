@@ -1,4 +1,5 @@
 export const channel = {
+  debug: 'wavelock:debug',
   mcp: 'wavelock:mcp',
   mcpEvent: 'wavelock:mcp-event',
   run: 'wavelock:run',

@@ -25,6 +25,14 @@
     -webkit-line-clamp: 7;
     -webkit-box-orient: vertical;
   }
+  &.is-rule {
+    max-width: min(410px, calc(100vw - 24px));
+    padding: 10px 14px;
+    line-height: 1.8;
+    .description {
+      -webkit-line-clamp: 11;
+    }
+  }
 
   &::before,
   &::after {

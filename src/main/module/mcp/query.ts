@@ -35,6 +35,7 @@ const summary = (state: Snapshot) => ({
 const address = (value: string) =>
   privacy.maskText(value.split(/[?#]/, 1)[0].replace(/(^|\/\/)[^/]*@/, '$1')).slice(0, 512)
 const destination = (value: string) => {
+  if (value.startsWith('%')) return value.split('=')[0]
   if (!value.includes('://') || /^(?:host|https?|wss?|tunnel|proxy|socks):\/\//i.test(value))
     return address(value)
   if (/^(?:statusCode|replaceStatus|enable|disable|method):\/\/[\w|]+$/i.test(value)) return value
@@ -133,6 +134,8 @@ const query = async (workbench: Workbench, call: ToolCall, view?: AgentAnswer['v
         responseBody,
         requestHeaders,
         responseHeaders,
+        responseTrailers,
+        trailerOmitted,
         requestOmitted,
         responseOmitted,
         destination,
@@ -156,6 +159,8 @@ const query = async (workbench: Workbench, call: ToolCall, view?: AgentAnswer['v
         request: state.requests.find((item) => item.id === id),
         requestHeaders,
         responseHeaders,
+        responseTrailers,
+        trailerOmitted,
         requestOmitted,
         responseOmitted,
         destination,

@@ -1,6 +1,8 @@
 /** 独立开发窗口与真实 stdio 客户端联调。使用临时配置和随机端口，不修改用户的系统代理、证书或规则。 */
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { connect } from 'node:net'
+import { WebSocket, WebSocketServer } from 'ws'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, get } from 'node:http'
 import { createRequire } from 'node:module'
@@ -18,11 +20,11 @@ const app = await electron.launch({
   timeout: 18000
 })
 const client = new Client({ name: 'wavelock-check', version: '1.0.0' })
-const origin = createServer((_request, response) =>
-  response
-    .writeHead(200, { 'content-type': 'application/json' })
-    .end('{"hello":"本机","password":"secret-value"}')
-)
+const origin = createServer((_request, response) => {
+  response.writeHead(200, { 'content-type': 'application/json', trailer: 'x-request-id, x-extra' })
+  response.addTrailers({ 'x-request-id': 'mcp-42', 'x-extra': 'secret-value' })
+  response.end('{"hello":"本机","password":"secret-value"}')
+})
 const page = await app.firstWindow({ timeout: 12000 })
 const errors = []
 page.on('pageerror', (error) => errors.push(error.message))
@@ -102,7 +104,13 @@ try {
   await closePanel()
   const state = await call('status')
   assert.equal(state.view.panel, 'rules')
+  assert.equal((await call('debug_status')).stage, 'off')
+  assert.equal((await raw('breakpoint', { stage: 'request', match: '/api' })).code, 'READ_ONLY')
   assert.equal((await raw('proxy_start', { automatic: true })).code, 'READ_ONLY')
+  assert.equal(
+    (await raw('frame_flow', { id: crypto.randomUUID(), direction: 'send', mode: 'pause' })).code,
+    'READ_ONLY'
+  )
   assert.equal((await raw('requests_clear')).code, 'READ_ONLY')
   await confirm('rules_text', {}, false)
   console.log('已验证 ' + tools.length + ' 项工具发现、默认关闭、只读限制、原文拒绝与配置。')
@@ -163,6 +171,8 @@ try {
   const requestId = result.items[0].id
   const detail = await call('request_detail', { id: requestId, body: 'both' })
   assert.match(detail.responseBody.text, /本机/)
+  assert.deepEqual(detail.responseTrailers, { 'x-request-id': 'mcp-42' })
+  assert.ok(detail.trailerOmitted.includes('x-extra'))
   assert.doesNotMatch(JSON.stringify(detail), /secret-value|private-auth|private-query/)
   assert.equal((await call('request_detail', { id: requestId })).responseBody, undefined)
   const located = await call('navigate', { panel: 'network', requestId, ruleId: id, search: 'info' })
@@ -173,6 +183,67 @@ try {
   assert.equal((await call('requests')).total, 1)
   await confirm('requests_clear', {}, true)
   assert.equal((await call('requests')).total, 0)
+  await call('recording', { paused: false })
+  const sent = await confirm(
+    'compose',
+    { url: 'http://local.test/api/test', method: 'GET', headers: {}, body: '' },
+    true
+  )
+  assert.equal(sent.status, 200)
+  assert.ok(!sent.data.includes('secret-value'))
+  assert.equal((await call('frames', { id: sent.id })).total, 0)
+  const har = await confirm('har_export', { ids: [sent.id] }, true)
+  assert.equal(JSON.parse(har.data).log.entries.length, 1)
+  assert.equal((await confirm('har_import', { data: har.data }, true)).count, 1)
+  assert.equal((await confirm('replay', { id: sent.id }, true)).status, 200)
+  await confirm('breakpoint', { stage: 'request', match: '/api/info' }, true)
+  const waiting = send(started.proxy.port)
+  let pending = []
+  for (let i = 0; i < 20 && !pending.length; i++) {
+    pending = (await call('debug_status')).pending
+    if (!pending.length) await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.equal(pending.length, 1)
+  await confirm('resume', { id: pending[0].id, abort: false }, true)
+  assert.match(await waiting, /本机/)
+  await confirm('breakpoint', { stage: 'off', match: '' }, true)
+  await confirm('phone_proxy', {}, false)
+  const ws = new WebSocketServer({ server: origin })
+  const connected = once(ws, 'connection')
+  const socket = new WebSocket('ws://local.test/info', {
+    createConnection: () => connect(started.proxy.port, '127.0.0.1'),
+    finishRequest(req) {
+      req.path = 'ws://local.test/info'
+      req.end()
+    }
+  })
+  try {
+    await once(socket, 'open')
+    const [peer] = await connected
+    const row = (await call('requests', { status: 101 })).items[0]
+    const pause = { id: row.id, direction: 'receive', mode: 'pause' }
+    await confirm('frame_flow', pause, false)
+    assert.equal((await call('frames', { id: row.id })).flow.receive, 'pass')
+    assert.equal((await confirm('frame_flow', pause, true)).flow.receive, 'pause')
+    await call('navigate', { panel: 'network', requestId: row.id })
+    await page.locator('.request-item.is-active').click({ button: 'right' })
+    await page.getByText('查看消息帧', { exact: true }).click()
+    await button('暂停刷新').click()
+    const message = once(socket, 'message')
+    peer.send('single')
+    await button('放行一条').click()
+    assert.equal((await message)[0].toString(), 'single')
+    await page.getByLabel('接收模式').selectOption('pass')
+    await button('继续刷新').click()
+    await page.getByText('single', { exact: true }).waitFor()
+    assert.equal((await call('frames', { id: row.id })).flow.receive, 'pass')
+    await button('关闭弹窗').last().click()
+  } finally {
+    socket.terminate()
+    ws.close()
+  }
+  await confirm('requests_clear', {}, true)
+  console.log('已验证网络工具 MCP 权限、构造与重放、消息帧、断点、HAR 往返和手机代理拒绝。')
   await confirm('proxy_stop', {}, true)
   assert.equal((await call('status')).proxy.isRunning, false)
   console.log('已验证回环转发、请求定位、脱敏正文、暂停记录和敏感操作确认。')

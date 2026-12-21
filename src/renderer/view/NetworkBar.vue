@@ -44,7 +44,7 @@
         class="choice-btn"
         aria-label="手机调试"
         data-tip="手机调试"
-        @click="dialog = 'mobile'"
+        @click="dialog = state.mobile ? 'mobile' : 'chooseMobile'"
       >
         <Smartphone :size="16" />
         <span class="label">手机调试</span>
@@ -79,6 +79,28 @@
     v-if="dialog === 'edits'"
     @close="dialog = null"
   />
+  <Dialog
+    v-if="dialog === 'chooseMobile'"
+    title="手机调试"
+    @close="dialog = null"
+  >
+    <div class="mobile-options">
+      <button @click="dialog = 'lan'">
+        <Smartphone :size="17" />
+        手机系统代理
+      </button>
+      <button @click="dialog = 'mobile'">
+        <AppWindow :size="17" />
+        共享本地网页
+      </button>
+    </div>
+  </Dialog>
+  <DebugDialog
+    v-if="dialog === 'lan'"
+    initial="lan"
+    :ids="[]"
+    @close="dialog = null"
+  />
   <TargetStart
     v-if="!target && (dialog === 'target' || dialog === 'mobile')"
     :is-mobile="dialog === 'mobile'"
@@ -99,13 +121,15 @@ import { computed, ref, watch } from 'vue'
 import { AppWindow, ChevronDown, FilePenLine, ListFilter, Pause, Play, Smartphone } from 'lucide-vue-next'
 import { workbench } from '@/renderer/store/workbench'
 import FieldChanges from './FieldChanges.vue'
+import Dialog from '@/renderer/component/Dialog.vue'
+import DebugDialog from './DebugDialog.vue'
 import MobileConnect from './MobileConnect.vue'
 import RecordOptions from './RecordOptions.vue'
 import TargetBar from './TargetBar.vue'
 import TargetStart from './TargetStart.vue'
 
 const { state, target, run, isBusy } = workbench
-const dialog = ref<'record' | 'edits' | 'target' | 'mobile' | null>(null)
+const dialog = ref<'record' | 'edits' | 'target' | 'mobile' | 'lan' | 'chooseMobile' | null>(null)
 const scope = computed(() => {
   if (state.value?.proxy.isRecordingAll) return '全部代理请求'
   return state.value?.https.isEnabled ? '规则和调试站点' : '仅命中规则'
@@ -123,6 +147,21 @@ const open = (value: 'record' | 'edits' | 'target' | 'mobile') => {
 defineExpose({ open })
 </script>
 <style lang="less" scoped>
+.mobile-options {
+  display: grid;
+  gap: 6px;
+  button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border: var(--hairline);
+    border-radius: 10px;
+    &:hover {
+      background: var(--rail);
+    }
+  }
+}
 .view--network-bar {
   display: flex;
   align-items: center;

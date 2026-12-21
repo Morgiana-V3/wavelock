@@ -1,4 +1,8 @@
 /** 会话内存拥有请求列表和详情，清空或暂停后不能由迟到的响应重新创建记录。 */
+import { problem } from '@/main/lib/result'
+import type { Frame, FlowMode, SocketMessage } from '@/module/debug'
+import { observeFrames } from './frames'
+import type { Flow } from '../proxy/ws-flow'
 import { randomUUID } from 'node:crypto'
 import { limit } from '@/config/limit'
 import { getResource } from '@/tool/traffic'
@@ -15,6 +19,7 @@ import { createBodyCache } from './cache'
 import { privacy } from './privacy'
 
 type Start = {
+  style?: Traffic['style']
   url: URL
   source: Source
   type: string
@@ -22,15 +27,18 @@ type Start = {
   headers: Fields
   body?: PreviewSource
   isDemo?: boolean
+  startedAt?: number
 }
 
 type Finish = {
   status: number
   headers?: Fields
+  trailers?: Fields
   type?: string
   sizeBytes?: number
   body?: PreviewSource
   error?: string
+  durationMs?: number
   changes?: number
   changeNote?: string
 }
@@ -47,14 +55,28 @@ const assign = (detail: TrafficDetail, side: Side, body: PreviewSource) => {
 
 /** 为工作台各接入方式创建共享的滚动记录。 */
 const createCapture = (onChange: () => void) => {
+  const frames = new Map<string, Frame[]>()
+  let sequence = 0
+  const flows = new Map<string, Flow>()
   const entries = new Map<string, Entry>()
   let isPaused = false
+  const storeFrame = (id: string, item: Frame) => {
+    if (!entries.has(id) || isPaused) return
+    const list = frames.get(id) ?? []
+    list.push({ ...item, seq: ++sequence })
+    if (list.length > 200) list.shift()
+    frames.set(id, list)
+    if (frames.size > 16) frames.delete(frames.keys().next().value!)
+  }
 
   const cache = createBodyCache()
   const discard = (id: string) => {
     cache.remove(id + 'request')
     cache.remove(id + 'response')
     entries.delete(id)
+    frames.delete(id)
+    flows.get(id)?.release()
+    flows.delete(id)
   }
 
   const store = (entry: Entry, side: Side, input: PreviewSource, mime: string) => {
@@ -88,11 +110,12 @@ const createCapture = (onChange: () => void) => {
     const summary: Traffic = {
       id,
       source: request.source,
+      style: request.style,
       isDemo: request.isDemo,
       method: request.method,
       url: privacy.maskAddress(request.url),
       resource: getResource(request.type),
-      startedAt: Date.now(),
+      startedAt: request.startedAt ?? Date.now(),
       status: null,
       durationMs: 0,
       sizeBytes: 0
@@ -144,7 +167,8 @@ const createCapture = (onChange: () => void) => {
 
     const { summary, detail } = entry
     summary.status = response.status
-    summary.durationMs = Math.max(0, Date.now() - summary.startedAt)
+    if (response.status === 101) summary.resource = 'ws'
+    summary.durationMs = response.durationMs ?? Math.max(0, Date.now() - summary.startedAt)
     summary.sizeBytes = response.sizeBytes ?? 0
     summary.error = response.error
     if (response.changes) summary.changes = response.changes
@@ -154,6 +178,10 @@ const createCapture = (onChange: () => void) => {
     }
     detail.responseHeaders = privacy.getHeaders(response.headers ?? {})
     detail.responseOmitted = privacy.omittedHeaders(response.headers ?? {})
+    if (response.trailers) {
+      detail.responseTrailers = privacy.getHeaders(response.trailers)
+      detail.trailerOmitted = privacy.omittedHeaders(response.trailers)
+    }
     store(
       entry,
       'response',
@@ -171,6 +199,30 @@ const createCapture = (onChange: () => void) => {
 
   return {
     start,
+    style: (id: string, style: Traffic['style']) => {
+      const entry = entries.get(id)
+      if (entry && style) entry.summary.style = style
+    },
+    storeFrame,
+    clearFrames: (id: string) => frames.delete(id),
+    sendFrame: (id: string, message: SocketMessage) => {
+      const flow = flows.get(id)
+      if (!flow) throw problem('WS_MESSAGE', 'WebSocket 连接已关闭')
+      const frame = flow.inject(message)
+      observeFrames(message.direction, (item) => storeFrame(id, { ...item, manual: true }))(frame)
+    },
+    getFrames: (id: string) => frames.get(id) ?? [],
+    bindFlow: (id: string, flow: Flow) => {
+      if (entries.has(id)) flows.set(id, flow)
+      else flow.release()
+      return () => flows.delete(id)
+    },
+    getFlow: (id: string) => flows.get(id)?.state(),
+    controlFlow: (id: string, side: Frame['direction'], mode: FlowMode) => {
+      const flow = flows.get(id)
+      if (!flow) throw problem('WS_MESSAGE', 'WebSocket 连接已关闭')
+      return flow.set(side, mode)
+    },
     mark,
     setRequestBody,
     finish,

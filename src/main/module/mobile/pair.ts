@@ -69,7 +69,13 @@ const createPair = (onChange: () => void) => {
     })
   }
   const snapshot = (origin: string): Mobile => ({ origin, qr, isPaired: Boolean(device) })
-  return { handle, isPaired, generate, snapshot }
+  return {
+    handle,
+    isPaired,
+    generate,
+    snapshot,
+    matches: (address?: string) => !!device && device === address
+  }
 }
 
 export { createPair }

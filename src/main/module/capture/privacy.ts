@@ -1,5 +1,6 @@
 /** 进入记录前筛选常用协议字段并遮盖结构化数据，正文在加密暂存前先脱敏。 */
 import { limit } from '@/config/limit'
+import { isIP } from 'node:net'
 import type { Fields, PreviewSource, PreviewReason } from '@/type/traffic'
 
 import { privateName, hidden } from '@/tool/sensitive'
@@ -24,6 +25,10 @@ const allowedHeaders = new Set([
   'sec-fetch-site',
   'connection',
   'transfer-encoding',
+  'trailer',
+  'server-timing',
+  'content-digest',
+  'digest',
   'x-content-type-options',
   'host',
   'origin',
@@ -50,6 +55,7 @@ const allowedHeaders = new Set([
   'access-control-request-method',
   'access-control-request-headers',
   'x-request-id',
+  'x-whistle-response-for',
   'x-correlation-id',
   'traceparent',
   'x-requested-with',
@@ -103,6 +109,7 @@ const maskAddress = (source: URL) => {
 }
 
 const maskHeader = (key: string, text: string) => {
+  if (key === 'x-whistle-response-for') return text.split(',').every((ip) => isIP(ip.trim())) ? text : hidden
   if (key === 'referer' || key === 'location' || key === 'origin') {
     const url = URL.parse(text, 'https://relative.invalid')
     if (url && ['http:', 'https:'].includes(url.protocol) && text !== 'null') {

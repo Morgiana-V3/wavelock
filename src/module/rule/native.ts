@@ -10,6 +10,7 @@ export type NativeRow = {
   filters: string[]
   props: string[]
   editable?: boolean
+  inactive?: boolean
   unsupported?: string[]
 }
 

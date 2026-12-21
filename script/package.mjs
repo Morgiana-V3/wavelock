@@ -45,6 +45,27 @@ const buildLauncher = async () => {
   await writeFile(join(target, 'WAVELOCK.exe'), Buffer.from(runtime.generate()))
 }
 
+/** Weinre 依赖动态加载的服务模块和 web 目录，按锁文件保留其运行时目录结构。 */
+const copyInspector = async () => {
+  const { packages } = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'))
+  const copied = new Set()
+  const copy = async (path) => {
+    if (copied.has(path)) return
+    copied.add(path)
+    await cp(join(root, path), join(appPath, path), {
+      recursive: true,
+      filter: (name) => basename(name) !== 'node_modules'
+    })
+    for (const name of Object.keys(packages[path].dependencies ?? {})) {
+      let parent = path
+      while (parent && !packages[parent + '/node_modules/' + name])
+        parent = parent.replace(/(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+$/, '')
+      await copy((parent ? parent + '/' : '') + 'node_modules/' + name)
+    }
+  }
+  await copy('node_modules/weinre2')
+  await copy('node_modules/ws')
+}
 const copyNotices = async () => {
   const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'))
   const notices = []
@@ -91,6 +112,7 @@ const build = async () => {
     JSON.stringify({ name, productName, main, version, description }, null, 2)
   )
   await cp(join(root, 'out'), join(appPath, 'out'), { recursive: true })
+  await copyInspector()
   await pruneAssets('renderer/assets')
   await pruneAssets('main/chunks')
   await cp(join(root, 'extension'), join(target, '浏览器扩展'), { recursive: true })
