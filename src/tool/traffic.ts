@@ -22,7 +22,7 @@ export type Filter = (typeof filters)[number]
 export type Conditions = {
   term: string
   category: Filter
-  source: 'all' | 'desktop' | 'phone' | 'proxy' | 'https'
+  source: 'all' | 'desktop' | 'phone' | 'proxy' | 'https' | 'managed'
   hasError: boolean
 }
 

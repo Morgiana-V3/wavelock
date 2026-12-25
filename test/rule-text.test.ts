@@ -92,6 +92,62 @@ describe('规则文本投影', () => {
     expect(JSON.parse(await readFile(path, 'utf8')).profiles[0].rules).toBeUndefined()
   }, 15000)
 
+  it('原地改写单行后保留该行和其他行的 ID，前置新行不影响已有 ID', async () => {
+    const { start } = await fixture()
+    const service = await start()
+    const save = (text: string) =>
+      service.update({
+        kind: 'editRules',
+        profileId: service.activeId,
+        revision: service.ruleRevision,
+        text
+      })
+    await save(
+      'a.test/ host://localhost:8080\n# 备注\nwss://a.test ws://localhost:8080\nb.test 127.0.0.1:3000'
+    )
+    const before = service.getRules().map((item) => item.id)
+    const lines = service.ruleText.split('\n')
+    lines[0] = 'a.test/ host://localhost:8081'
+    await save(lines.join('\n'))
+    expect(service.getRules().map((item) => item.id)).toEqual(before)
+    await save('c.test 127.0.0.1:4000\n' + service.ruleText)
+    const after = service.getRules().map((item) => item.id)
+    expect(after.slice(1)).toEqual(before)
+    expect(before).not.toContain(after[0])
+  })
+  it('临时规则前置生效且不落盘，撤销后恢复原文匹配，问题行号仍对应原文', async () => {
+    const { start, path } = await fixture()
+    const service = await start()
+    await service.update({
+      kind: 'editRules',
+      profileId: service.activeId,
+      revision: service.ruleRevision,
+      text: 'a.test 127.0.0.1:8080'
+    })
+    const revision = service.ruleRevision
+    const target = async () =>
+      String((await service.engine.inspect({ url: 'http://a.test/', method: 'GET' }))[0]?.port)
+    expect(await target()).toContain('8080')
+    await expect(service.addOverride({ text: 'a.test unsupported://x', ttlMs: 1000 })).rejects.toMatchObject({
+      code: 'INVALID_RULES'
+    })
+    const item = await service.addOverride({
+      text: 'a.test 127.0.0.1:9090',
+      ttlMs: 60_000,
+      label: '切到 9090'
+    })
+    expect(await target()).toContain('9090')
+    expect(service.ruleRevision).toBe(revision)
+    expect(service.getRules()).toHaveLength(1)
+    expect(service.getEffectiveRules().map((rule) => rule.id)).toEqual([
+      item.rules[0].id,
+      service.getRules()[0].id
+    ])
+    expect(await readFile(path, 'utf8')).not.toContain('9090')
+    expect(await service.removeOverrides([item.id])).toBe(1)
+    expect(await target()).toContain('8080')
+    expect(service.getEffectiveRules()).toBe(service.getRules())
+  })
   it('读取上一版的纯文本环境，不重排、不丢失注释，保存时只更新格式标记', async () => {
     const { start, path } = await fixture()
     const id = randomUUID()

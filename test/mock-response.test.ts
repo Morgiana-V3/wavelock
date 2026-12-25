@@ -141,7 +141,7 @@ it('内嵌原始响应可继续命中状态过滤器，HEAD 与 204 无正文和
     expect(item.headers.trailer).toBeUndefined()
   }
 })
-it('合并源站尾部字段并覆盖同名值，记录脱敏，暂停抓包不影响发送', async () => {
+it('合并源站尾部字段并覆盖同名值，记录尾部字段，暂停抓包不影响发送', async () => {
   const { send, capture } = await setup()
   const rules = [
     'trailers://{tail} trailers://x-request-id=ignored resSpeed://512',
@@ -161,10 +161,13 @@ it('合并源站尾部字段并覆盖同名值，记录脱敏，暂停抓包不�
   expect(reply.headers['transfer-encoding']).toBe('chunked')
   expect(reply.headers['content-length']).toBeUndefined()
   const detail = capture.getDetail(capture.getRequests()[0].id)
-  expect(detail?.responseTrailers).toEqual({ 'x-request-id': 'changed', 'server-timing': 'db;dur=10' })
-  expect(detail?.trailerOmitted).toContain('x-extra')
+  expect(detail?.responseTrailers).toEqual({
+    'x-request-id': 'changed',
+    'server-timing': 'db;dur=10',
+    'x-extra': 'example'
+  })
   const har = await archive(capture)
-  expect(har.data).not.toContain('example')
+  expect(har.data).toContain('example')
   capture.clear()
   restore(capture, har.data)
   expect(capture.getDetail(capture.getRequests()[0].id)?.responseTrailers).toEqual(detail?.responseTrailers)

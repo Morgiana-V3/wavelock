@@ -16,6 +16,7 @@
     "test:rules": "vitest run test/rule-text.test.ts test/rule.test.ts",
     "test:mcp": "vitest run test/mcp.test.ts",
     "test:mcp-desktop": "node test/mcp-desktop.mjs",
+    "test:managed-desktop": "node test/managed-desktop.mjs",
     "test:debug": "vitest run test/compatibility.test.ts",
     "test:parity": "vitest run test/route-parity.test.ts test/behavior-parity.test.ts",
     "test:debug-desktop": "node test/debug-desktop.mjs",

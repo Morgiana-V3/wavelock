@@ -16,7 +16,7 @@ import type {
   DetailSide
 } from '@/type/traffic'
 import { createBodyCache } from './cache'
-import { privacy } from './privacy'
+import { address, describe, getHeaders, sanitize } from './preview'
 
 type Start = {
   style?: Traffic['style']
@@ -48,7 +48,7 @@ type Entry = { summary: Traffic; detail: TrafficDetail; stored: Set<Side> }
 
 /** 复制到调用方自己的详情对象，避免大正文被摘要或其他标签持有。 */
 const assign = (detail: TrafficDetail, side: Side, body: PreviewSource) => {
-  detail[side === 'request' ? 'requestBody' : 'responseBody'] = privacy.describe(body)
+  detail[side === 'request' ? 'requestBody' : 'responseBody'] = describe(body)
   detail[side === 'request' ? 'requestPreview' : 'responsePreview'] =
     typeof body === 'string' ? undefined : body
 }
@@ -80,7 +80,7 @@ const createCapture = (onChange: () => void) => {
   }
 
   const store = (entry: Entry, side: Side, input: PreviewSource, mime: string) => {
-    const { body, isJson } = privacy.sanitize(input, mime)
+    const { body, isJson } = sanitize(input, mime)
     if (side === 'response' && entry.summary.resource === 'other') {
       if (isJson) entry.summary.resource = 'api'
       else if (typeof body !== 'string' && 'image' in body) entry.summary.resource = 'image'
@@ -106,14 +106,14 @@ const createCapture = (onChange: () => void) => {
   const start = (request: Start) => {
     if (isPaused) return ''
     const id = randomUUID()
-    const requestHeaders = privacy.getHeaders(request.headers)
+    const requestHeaders = getHeaders(request.headers)
     const summary: Traffic = {
       id,
       source: request.source,
       style: request.style,
       isDemo: request.isDemo,
       method: request.method,
-      url: privacy.maskAddress(request.url),
+      url: address(request.url),
       resource: getResource(request.type),
       startedAt: request.startedAt ?? Date.now(),
       status: null,
@@ -123,7 +123,6 @@ const createCapture = (onChange: () => void) => {
     const detail: TrafficDetail = {
       requestHeaders,
       requestBody: '',
-      requestOmitted: privacy.omittedHeaders(request.headers),
       responseHeaders: {},
       responseBody: ''
     }
@@ -147,10 +146,10 @@ const createCapture = (onChange: () => void) => {
     entry.summary.rule = rule.kind
     entry.summary.ruleId = rule.id
     if (rule.ids && rule.ids.length > 1) entry.summary.ruleIds = rule.ids
-    entry.detail.destination = privacy.maskText(destination)
+    entry.detail.destination = destination
   }
 
-  /** 流式代理只在全部字节到齐后填充已遮盖的请求预览。 */
+  /** 流式代理只在全部字节到齐后填充请求预览。 */
   const setRequestBody = (id: string, body: PreviewSource) => {
     const entry = entries.get(id)
     if (!entry) return
@@ -176,11 +175,9 @@ const createCapture = (onChange: () => void) => {
     if (summary.resource === 'other' && response.type) {
       summary.resource = getResource(response.type)
     }
-    detail.responseHeaders = privacy.getHeaders(response.headers ?? {})
-    detail.responseOmitted = privacy.omittedHeaders(response.headers ?? {})
+    detail.responseHeaders = getHeaders(response.headers ?? {})
     if (response.trailers) {
-      detail.responseTrailers = privacy.getHeaders(response.trailers)
-      detail.trailerOmitted = privacy.omittedHeaders(response.trailers)
+      detail.responseTrailers = getHeaders(response.trailers)
     }
     store(
       entry,
@@ -236,7 +233,7 @@ const createCapture = (onChange: () => void) => {
     getDetail: (id: string) => entries.get(id)?.detail,
     clear: (keepProxy = false) => {
       for (const [id, entry] of entries) {
-        if (keepProxy && entry.summary.source === 'proxy') continue
+        if (keepProxy && (entry.summary.source === 'proxy' || entry.summary.source === 'managed')) continue
         discard(id)
       }
       onChange()

@@ -21,6 +21,7 @@ import { confirmText } from './prompt'
 import { debugInput } from '@/module/debug'
 import { prepareCommand } from './command'
 import { summary, query } from './query'
+import { directDetail, isDirect, runDirect } from './direct'
 
 type Options = {
   workbench: Workbench
@@ -88,6 +89,15 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
         throw problem('READ_ONLY', '当前仅允许读取，请由用户在「Agent 接入」切换到可操作。')
     }
     check()
+    if (isDirect(call)) {
+      if (access === 'confirm') {
+        await ask({ action: 'confirm', title, detail: directDetail(call) }, signal)
+        check()
+      }
+      const data = await runDirect(workbench, call, signal)
+      check()
+      return data
+    }
     if (call.name === 'frames') {
       const { frames = [], flow } = await workbench.debug({ kind: 'frames', id: call.input.id })
       const offset = call.input.offset ?? 0

@@ -1,13 +1,10 @@
 /** 旁路解析 WebSocket 数据，网络仍由原 socket 转发。超大帧只记录类型和长度。 */
 import { inflateRawSync, constants } from 'node:zlib'
 import type { Frame } from '@/module/debug'
-import { privacy } from './privacy'
 import { isUtf8 } from 'node:buffer'
 
 const preview = (body: Buffer, binary: boolean): Pick<Frame, 'text' | 'hex' | 'limited'> => {
   const raw = body.toString()
-  const safe = privacy.getPreview(raw, 'text/plain')
-  if (safe !== raw) return { text: safe.slice(0, 8192), limited: 'redacted' }
   return {
     text: binary && !isUtf8(body) ? '' : raw.slice(0, 8192),
     hex: binary ? body.subarray(0, 8192).toString('hex') : undefined,
@@ -63,11 +60,11 @@ const observeFrames = (direction: Frame['direction'], record: (item: Frame) => v
       buffer = buffer.subarray(start + length)
       if (kind >= 8) {
         if (kind === 8 && length >= 2) {
-          const reason = privacy.getPreview(data.subarray(2).toString(), 'text/plain')
+          const reason = data.subarray(2).toString()
           emit('close', length, { text: (data.readUInt16BE(0) + ' ' + reason).trim() })
         } else
           emit(kind === 8 ? 'close' : kind === 9 ? 'ping' : 'pong', length, {
-            text: privacy.getPreview(data.toString(), 'text/plain')
+            text: data.toString()
           })
         continue
       }

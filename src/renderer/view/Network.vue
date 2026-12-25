@@ -63,6 +63,12 @@
           >
             手机
           </option>
+          <option
+            class="option"
+            value="managed"
+          >
+            托管浏览器
+          </option>
         </select>
         <Tooltip
           v-if="matched.length"
@@ -260,6 +266,11 @@
               :size="14"
               aria-label="手机"
             />
+            <Globe
+              v-if="request.source === 'managed'"
+              :size="13"
+              aria-label="托管浏览器"
+            />
             <LockKeyhole
               v-if="isHttpsRequest(request)"
               :size="13"
@@ -409,6 +420,7 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
+  Globe,
   Trash2,
   TriangleAlert,
   X

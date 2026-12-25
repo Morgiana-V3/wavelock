@@ -92,9 +92,9 @@
       <div class="row mapping">
         <span
           class="grow"
-          :data-tip="output || '选择本次会话的写入方式，默认使用脱敏副本'"
+          :data-tip="output || '选择本次会话的写入方式，默认写入解码后的报文'"
         >
-          {{ output ? (originalOutput ? '原文 · ' : '脱敏 · ') + output : '报文输出' }}
+          {{ output ? (originalOutput ? '原文 · ' : '文本 · ') + output : '报文输出' }}
         </span>
         <button
           v-if="output"
@@ -102,9 +102,9 @@
         >
           解除
         </button>
-        <button @click="directory(false, true)">选择脱敏目录</button>
+        <button @click="directory(false, true)">选择文本目录</button>
         <button
-          data-tip="按规则写入未脱敏的正文和报文，可能包含账号凭据"
+          data-tip="按规则流式写入原始编码正文和完整报文头"
           @click="directory(false, true, true)"
         >
           选择原文目录

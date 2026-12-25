@@ -39,5 +39,17 @@ export const limit = {
   /** 最近使用的站点数量 */
   recent: 5,
   /** 单个网址的字符上限 */
-  urlChars: 4096
+  urlChars: 4096,
+  /** 同时生效的临时规则段数 */
+  overrides: 8,
+  /** 临时规则和模拟响应的最长有效期 */
+  overrideMinutes: 240,
+  /** 托管浏览器同时生效的模拟响应数 */
+  mocks: 32,
+  /** 托管浏览器保留的控制台消息数 */
+  consoleEntries: 500,
+  /** 单次等待的最长时间，低于 MCP 管道的超时 */
+  waitMs: 45_000,
+  /** 页面快照返回的最多节点数 */
+  snapshotNodes: 600
 } as const

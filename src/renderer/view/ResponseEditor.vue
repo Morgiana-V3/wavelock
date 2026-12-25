@@ -212,7 +212,7 @@ const error = computed(() => {
   )
   if (invalid) return invalid.label + ' 需要填写有效数字。'
   if (selected.value.length > fieldLimit.fields) return `每个接口最多修改 ${fieldLimit.fields} 项。`
-  if (!parsed.value.success) return '请核对数字精度和隐藏内容，所有修改合计最多 8 KB。'
+  if (!parsed.value.success) return '请核对数字精度和提交内容，所有修改合计最多 8 KB。'
   return ''
 })
 const reset = (item: (typeof rows.value)[number]) => {

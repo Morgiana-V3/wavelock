@@ -46,7 +46,7 @@
         </div>
         <div class="line">
           <b>请求头</b>
-          <span class="grow">仅填入已记录的脱敏内容</span>
+          <span class="grow">填入已记录的请求内容</span>
           <button
             v-if="row"
             @click="fill"
@@ -243,7 +243,7 @@
             导出
           </button>
         </div>
-        <span>导出脱敏文本。导入会追加到最近 500 条记录，较早的记录可能被移除。</span>
+        <span>导出 HAR 文本。导入会追加到最近 500 条记录，较早的记录可能被移除。</span>
         <input
           hidden
           type="file"

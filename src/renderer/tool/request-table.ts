@@ -37,7 +37,7 @@ const fieldText = (entries: [string, string][], params = false) =>
     ? new URLSearchParams(entries).toString()
     : entries.map(([key, value]) => key + ': ' + value).join('\r\n')
 
-/** 仅为已脱敏的读取请求生成 PowerShell 命令，不拼接身份标头或执行命令。 */
+/** 仅为读取请求生成 PowerShell 命令，不拼接身份标头或执行命令。 */
 const curlFor = (row: Traffic) => {
   if (row.method !== 'GET' && row.method !== 'HEAD') return
   const url = URL.parse(row.url)

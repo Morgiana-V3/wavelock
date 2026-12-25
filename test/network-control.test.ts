@@ -269,7 +269,7 @@ it('真实 WebSocket 双向独立控制，清除记录自动恢复', async () =>
   await vi.waitFor(() => expect(received).toEqual(['A', 'B']))
 })
 
-it('WebSocket 手动发往两端，暂停时可发送，记录脱敏并能独立清空', async () => {
+it('WebSocket 手动发往两端，暂停时可发送，记录完整帧并能独立清空', async () => {
   const { capture, engine, port } = await setup()
   const server = createServer()
   const ws = new WebSocketServer({ server, perMessageDeflate: true })
@@ -302,8 +302,8 @@ it('WebSocket 手动发往两端，暂停时可发送，记录脱敏并能独立
   expect(body.toString()).toContain('example-secret')
   const sent = capture.getFrames(id).at(-1)!
   expect(sent.manual).toBe(true)
-  expect(sent.limited).toBe('redacted')
-  expect(sent.text).not.toContain('example-secret')
+  expect(sent.limited).toBeUndefined()
+  expect(sent.text).toContain('example-secret')
   const reply = once(client, 'message')
   capture.sendFrame(id, { direction: 'receive', format: 'hex', content: '00 01 FF' })
   expect(await reply).toEqual([Buffer.from([0, 1, 255]), true])

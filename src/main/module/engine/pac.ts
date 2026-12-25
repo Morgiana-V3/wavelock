@@ -1,6 +1,5 @@
 /** PAC 在独立 QuickJS 上下文运行。只提供纯计算函数，不开放系统 DNS 或文件访问。 */
 import { parseEndpoint } from '@/module/rule/address'
-import { privacy } from '@/main/module/capture'
 import { readAsset } from './disk'
 import { evaluate } from './script'
 import type { Plan } from './match'
@@ -31,7 +30,7 @@ const applyPac = async (plan: Plan, address: string, directory?: string): Promis
   const code = /\bFindProxyForURL\b/.test(pac.value)
     ? pac.value
     : (await readAsset(directory, pac.value, '', 'pac')).data.toString()
-  const target = url.protocol === 'tunnel:' ? 'tunnel://' + url.host : privacy.maskAddress(url)
+  const target = url.protocol === 'tunnel:' ? 'tunnel://' + url.host : url.href
   const args = [target, url.hostname].map((s) => JSON.stringify(s)).join(',')
   const result = await evaluate(helpers + '\n' + code + '\n;FindProxyForURL(' + args + ')')
   const [first, fallback, ...others] = result

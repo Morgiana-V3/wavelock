@@ -15,6 +15,15 @@ import { editLine, formatLine, formatRuleText } from '@/module/rule/document'
 import { createEngine } from '@/main/module/engine'
 import { projectRows } from './projection'
 
+type Override = {
+  id: string
+  label: string
+  text: string
+  rules: Rule[]
+  createdAt: number
+  expiresAt: number
+}
+
 const initial = (): Settings => {
   const id = randomUUID()
   return {
@@ -102,11 +111,19 @@ const createRuleService = async (
   }
   const engine = createEngine()
   let revision = 0
+  /** 临时覆盖只在内存生效，按新到旧前置于当前环境，重启或到期后自动消失。 */
+  let overrides: Override[] = []
+  let merged: { base: Rule[]; list: Override[]; rules: Rule[] } | undefined
+  const overlay = (list = overrides) => list.map((item) => item.text).join('\n')
+  const effective = (text: string, list = overrides) => {
+    const head = overlay(list)
+    return head ? head + '\n' + text : text
+  }
   const getProfile = (value = settings) => value.profiles.find((item) => item.id === value.activeId)!
   const preview = async (text: string, previous: Rule[] = []) => projectRows(engine.project(text), previous)
   try {
     for (const item of settings.profiles) item.rules = await preview(item.ruleText ?? '', item.rules)
-    await engine.apply(getProfile().ruleText ?? '')
+    await engine.apply(effective(getProfile().ruleText ?? ''))
   } catch (error) {
     engine.close()
     throw error
@@ -122,7 +139,7 @@ const createRuleService = async (
     if (!warning) await file.writeJson(path, output)
     if (changed) {
       try {
-        await engine.apply(current.ruleText ?? '')
+        await engine.apply(effective(current.ruleText ?? ''))
       } catch (error) {
         if (!warning) await file.writeJson(path, serialize(settings))
         throw error
@@ -149,6 +166,39 @@ const createRuleService = async (
 
   /** 清空历史，保留全部环境和规则。 */
   const forget = () => commit({ ...settings, recent: [] })
+
+  const applyOverrides = async (next: Override[]) => {
+    await engine.apply(effective(getProfile().ruleText ?? '', next))
+    overrides = next
+  }
+  /** 校验后前置一段临时规则。不支持的指令、空内容和超出数量都会被拒绝。 */
+  const addOverride = async (input: { text: string; label?: string; ttlMs: number }) => {
+    const text = input.text.replace(/\r\n?/g, '\n').trim()
+    const rules = await preview(text)
+    if (!rules.length) throw problem('EMPTY_RULES', '请提供至少一条临时规则。')
+    const bad = rules.find((item) => item.row?.unsupported?.length)
+    if (bad) throw problem('INVALID_RULES', '第 ' + bad.row?.start + ' 行包含不支持的指令或参数。')
+    if (overrides.length >= limit.overrides)
+      throw problem('TOO_MANY_OVERRIDES', `最多同时保留 ${limit.overrides} 段临时规则。`)
+    const now = Date.now()
+    const item: Override = {
+      id: randomUUID(),
+      label: input.label?.trim().slice(0, 60) || '临时规则',
+      text,
+      rules,
+      createdAt: now,
+      expiresAt: now + input.ttlMs
+    }
+    await applyOverrides([item, ...overrides])
+    return item
+  }
+  /** 省略 ID 时撤销全部临时规则，返回实际移除的数量。 */
+  const removeOverrides = async (ids?: string[]) => {
+    const next = ids ? overrides.filter((item) => !ids.includes(item.id)) : []
+    const removed = overrides.length - next.length
+    if (removed) await applyOverrides(next)
+    return removed
+  }
 
   /** 执行一个已在桥接层校验过的规则或环境变更。 */
   const update = async (command: Mutation) => {
@@ -219,13 +269,42 @@ const createRuleService = async (
     refreshPlugins: () => {
       const profile = getProfile()
       profile.rules = projectRows(engine.project(profile.ruleText ?? ''), profile.rules)
+      overrides = overrides.map((item) => ({
+        ...item,
+        rules: projectRows(engine.project(item.text), item.rules)
+      }))
       revision++
     },
     close: engine.close,
     remember,
     forget,
     update,
+    addOverride,
+    removeOverrides,
+    get overrides(): readonly Override[] {
+      return overrides
+    },
     getRules: () => getProfile().rules,
+    /** 代理、PAC、HTTPS 站点和请求标记使用的完整规则，临时覆盖在前。 */
+    getEffectiveRules: (): Rule[] => {
+      const base = getProfile().rules
+      if (!overrides.length) return base
+      if (merged?.base !== base || merged.list !== overrides)
+        merged = { base, list: overrides, rules: [...overrides.flatMap((item) => item.rules), ...base] }
+      return merged.rules
+    },
+    /** 引擎按合并后的文本编号，这里换算回当前环境原文的行号。 */
+    get ruleIssues() {
+      const issues = engine.ruleIssues
+      const head = overlay()
+      if (!head || !issues) return issues
+      const shift = head.split('\n').length
+      return Object.fromEntries(
+        Object.entries(issues)
+          .map(([line, message]) => [Number(line) - shift, message] as const)
+          .filter(([line]) => line > 0)
+      )
+    },
     get ruleText() {
       return getProfile().ruleText ?? ''
     },
@@ -253,4 +332,5 @@ const createRuleService = async (
   }
 }
 
+export type { Override }
 export { createRuleService }

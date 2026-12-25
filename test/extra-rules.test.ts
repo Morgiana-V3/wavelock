@@ -66,7 +66,7 @@ const setup = async () => {
   return { engine, send, host, capture, received: () => received }
 }
 
-it('转发客户端地址、Basic 认证，限定行样式并保存四种脱敏文件', async () => {
+it('转发客户端地址、Basic 认证，限定行样式并保存完整报文文件', async () => {
   const { engine, send, host, received, capture } = await setup()
   const root = await mkdtemp(join(tmpdir(), 'wl-output-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
@@ -93,8 +93,9 @@ it('转发客户端地址、Basic 认证，限定行样式并保存四种脱敏�
   expect(await read('copies/echo')).toBe('hello')
   expect(await overlaps(root, join(root, 'copies'))).toBe(true)
   const raw = await read('req.http/echo')
-  expect(raw).toContain('POST /echo')
-  expect(raw).not.toMatch(/private|authorization|cookie/i)
+  expect(raw).toContain('POST /echo?token=private HTTP/1.1')
+  expect(raw).toContain('cookie: session=private')
+  expect(raw).toContain('authorization: Basic ' + Buffer.from('dev:sample').toString('base64'))
   expect(await read('res.http/echo')).toMatch(/^HTTP\/1.1 200 OK[\s\S]*\r\n\r\nhello$/)
   await engine.apply(
     'app.test/echo statusCode://201 reqWrite://./post.txt/echo reqWriteRaw://./local.http resWrite://./bad.cmd'
@@ -129,7 +130,7 @@ it('认证配置从资源目录读取，规则切换后优先使用新的账号'
   expect(received()['x-forwarded-for']).toBe('192.0.2.5')
 })
 
-it('原文模式写出解压后的二进制内容、原始查询及自定义字段，切换目录后恢复脱敏', async () => {
+it('原文模式写出解压后的二进制内容、原始查询及自定义字段，切换目录后保留完整内容', async () => {
   const { engine, host, send } = await setup()
   const root = await mkdtemp(join(tmpdir(), 'wl-original-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
@@ -154,7 +155,7 @@ it('原文模式写出解压后的二进制内容、原始查询及自定义字�
   expect(text).toContain('x-demo: sent')
   engine.setOutput(root)
   await send('/masked?token=fixture', 'hello')
-  expect(await readFile(join(root, 'req/masked'), 'utf8')).not.toContain('fixture')
+  expect(await readFile(join(root, 'req/masked'), 'utf8')).toContain('POST /masked?token=fixture HTTP/1.1')
 })
 
 it('本地 Node 包执行动态规则、四个二进制管道阶段并支持热卸载', async () => {

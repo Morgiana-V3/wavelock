@@ -1,4 +1,4 @@
-/** 仅向用户选定的会话目录写入，原文模式不会影响请求历史、HAR 或 MCP 的脱敏策略。 */
+/** 仅向用户选定的会话目录写入。原文模式流式保留原始编码与报头。 */
 import { lstat, mkdir, realpath, writeFile, rename, unlink, link } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -8,7 +8,7 @@ import { PassThrough, Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import { limit } from '@/config/limit'
-import { privacy } from '@/main/module/capture'
+import { getHeaders, getPreview } from '@/main/module/capture'
 import { decode } from './transform'
 import type { Plan } from './match'
 
@@ -251,17 +251,15 @@ const record = (
     const bytes = Buffer.concat(chunks)
     const binary = /^(?:image\/(?:jpeg|png|webp|gif)|application\/octet-stream)\b/i.test(type)
     if (/multipart\//i.test(type)) throw new Error('跳过多段表单')
-    const body =
-      binary || !bytes.length ? bytes : Buffer.from(privacy.getPreview(await decode(bytes, fields), type))
-    const safe = privacy.getHeaders(fields)
+    const body = binary || !bytes.length ? bytes : Buffer.from(getPreview(await decode(bytes, fields), type))
+    const safe = getHeaders(fields)
     for (const field of ['transfer-encoding', 'connection', 'trailer', 'content-encoding', 'content-length'])
       delete safe[field]
     if (binary && fields['content-encoding']) safe['content-encoding'] = fields['content-encoding']
     safe['content-length'] = String(body.length)
-    const address = new URL(privacy.maskAddress(url))
     const line = status
       ? 'HTTP/1.1 ' + status + ' ' + (STATUS_CODES[status] ?? '')
-      : method + ' ' + address.pathname + address.search + ' HTTP/1.1'
+      : method + ' ' + url.pathname + url.search + ' HTTP/1.1'
     const head = [
       line,
       ...Object.entries(safe).map(([k, v]) => k + ': ' + v.replace(/[\r\n]/g, ' ')),

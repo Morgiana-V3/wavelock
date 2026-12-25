@@ -55,6 +55,28 @@
             {{ rules.length }}
           </span>
         </button>
+        <button
+          v-if="state"
+          class="nav-btn browser-btn"
+          :class="{ 'is-running': state.managed }"
+          aria-label="浏览器"
+          :disabled="isBusy"
+          :data-tip="
+            state.managed
+              ? '回到浏览器窗口'
+              : '打开 Chrome / Edge，使用当前代理规则，可多标签页、登录态保留，Agent 可直接操作'
+          "
+          @click="run({ kind: 'managed', action: state.managed ? 'show' : 'open' })"
+        >
+          <Globe :size="17" />
+          <span v-if="!isCompact">浏览器</span>
+          <span
+            v-if="!isCompact && state.managed"
+            class="count"
+          >
+            {{ state.managed.pages }} 个标签页
+          </span>
+        </button>
       </nav>
       <div
         id="request-filters"
@@ -188,6 +210,7 @@ import {
   ArrowUpRight,
   Bot,
   CircleHelp,
+  Globe,
   ListFilter,
   Monitor,
   PanelLeft,
@@ -288,6 +311,13 @@ const tabs = [
       margin-left: auto;
       font-size: 12px;
       color: var(--muted);
+    }
+  }
+
+  .browser-btn.is-running {
+    .count,
+    svg {
+      color: var(--recording);
     }
   }
 

@@ -22,8 +22,50 @@
       >
         {{ issue }}
       </p>
+      <p
+        v-if="!issue && state && (state.overrides?.length || state.managed)"
+        class="live-strip"
+        role="status"
+      >
+        <span
+          v-if="state.overrides?.length"
+          class="item"
+          :data-tip="state.overrides.map((item) => item.label + ' · ' + until(item.expiresAt)).join('\n')"
+        >
+          临时规则 {{ state.overrides.length }} 段生效中，优先于当前环境，到期自动撤销
+          <button
+            class="link-btn"
+            :disabled="isBusy"
+            @click="run({ kind: 'clearOverrides' })"
+          >
+            全部撤销
+          </button>
+        </span>
+        <span
+          v-if="state.managed"
+          class="item"
+        >
+          托管浏览器「{{ state.managed.profile }}」· {{ state.managed.pages }} 个标签页 ·
+          {{ state.managed.proxyPort ? '使用代理规则 · ' + state.managed.proxyPort : '直连' }}
+          <template v-if="state.managed.mocks">· 模拟 {{ state.managed.mocks }} 条</template>
+          <button
+            class="link-btn"
+            :disabled="isBusy"
+            @click="run({ kind: 'managed', action: 'show' })"
+          >
+            显示
+          </button>
+          <button
+            class="link-btn"
+            :disabled="isBusy"
+            @click="run({ kind: 'managed', action: 'close' })"
+          >
+            关闭
+          </button>
+        </span>
+      </p>
       <main
-        v-else-if="state"
+        v-if="state && !issue"
         class="content"
       >
         <Network
@@ -109,7 +151,7 @@ import RulePartsDialog from '@/renderer/view/RulePartsDialog.vue'
 import RuleDialog from '@/renderer/view/RuleDialog.vue'
 import RuleList from '@/renderer/view/RuleList.vue'
 
-const { state, issue, tab, subscribe, exportKind, isHttpsOpen, isSettingsOpen } = workbench
+const { state, issue, tab, subscribe, exportKind, isHttpsOpen, isSettingsOpen, run, isBusy } = workbench
 const narrow = window.matchMedia('(max-width: 1100px)')
 const isCompact = ref(narrow.matches)
 const showGuide = ref(false)
@@ -160,6 +202,8 @@ const editRule = (rule: Rule) => {
   }
   draft.value = rule
 }
+const until = (at: number) =>
+  new Date(at).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' }) + ' 到期'
 const resetLayout = () => {
   isCompact.value = narrow.matches
 }
@@ -193,6 +237,37 @@ useTooltip()
   .error-tip {
     margin: auto;
     color: var(--danger);
+  }
+
+  .live-strip {
+    display: flex;
+    gap: 16px;
+    margin: 0;
+    padding: 4px 16px;
+    border-top: var(--hairline);
+    background: var(--soft);
+    color: var(--muted);
+    font-size: 12px;
+
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .link-btn {
+      padding: 0 4px;
+      border: 0;
+      background: none;
+      color: var(--ink);
+      font-size: 12px;
+      text-decoration: underline;
+      cursor: pointer;
+      &:disabled {
+        color: var(--subtle);
+        cursor: default;
+      }
+    }
   }
 
   .content {

@@ -1,6 +1,5 @@
 /** 仅返回工作台可见的信息。规则摘要不携带头值、正文、内联脚本和认证信息。 */
 import { problem } from '@/main/lib/result'
-import { privacy } from '@/main/module/capture'
 import type { Workbench } from '@/main/module/workbench'
 import type { AgentAnswer, ToolCall } from '@/module/mcp'
 import type { NativeHit, Rule } from '@/module/rule'
@@ -27,13 +26,14 @@ const summary = (state: Snapshot) => ({
   },
   recording: { paused: state.isPaused, requests: state.requests.length },
   target: state.target,
+  managed: state.managed ?? null,
+  overrides: state.overrides?.length ?? 0,
   mobile: state.mobile ? { isPaired: state.mobile.isPaired } : null,
   notice: state.notice
 })
 
-/** 去掉查询和凭据，非地址操作只公开协议名。 */
-const address = (value: string) =>
-  privacy.maskText(value.split(/[?#]/, 1)[0].replace(/(^|\/\/)[^/]*@/, '$1')).slice(0, 512)
+/** 非地址操作只公开协议名，地址按长度截断。 */
+const address = (value: string) => value.slice(0, 512)
 const destination = (value: string) => {
   if (value.startsWith('%')) return value.split('=')[0]
   if (!value.includes('://') || /^(?:host|https?|wss?|tunnel|proxy|socks):\/\//i.test(value))
@@ -135,9 +135,6 @@ const query = async (workbench: Workbench, call: ToolCall, view?: AgentAnswer['v
         requestHeaders,
         responseHeaders,
         responseTrailers,
-        trailerOmitted,
-        requestOmitted,
-        responseOmitted,
         destination,
         changeNote
       } = await workbench.detail(id, body ?? 'none')
@@ -160,9 +157,6 @@ const query = async (workbench: Workbench, call: ToolCall, view?: AgentAnswer['v
         requestHeaders,
         responseHeaders,
         responseTrailers,
-        trailerOmitted,
-        requestOmitted,
-        responseOmitted,
         destination,
         changeNote,
         requestBody: body === 'both' || body === 'request' ? preview(requestBody) : undefined,
@@ -183,4 +177,4 @@ const query = async (workbench: Workbench, call: ToolCall, view?: AgentAnswer['v
       throw problem('UNKNOWN_TOOL', '无效的读取操作。')
   }
 }
-export { summary, query, version }
+export { summary, query, version, describe }

@@ -69,17 +69,36 @@ const asForm = (row: NativeRow, id: string): Rule | undefined => {
   return { ...result.data, row: { ...row, editable: true } }
 }
 
-const projectRows = (rows: NativeRow[], previous: Rule[] = []): Rule[] => {
-  const byText = new Map<string, string[]>()
+/** 先按原文继承 ID；原地改写的行再按起始行号继承，单条替换后 ID 保持不变。 */
+const assignIds = (rows: NativeRow[], previous: Rule[]) => {
+  const byText = new Map<string, Rule[]>()
   for (const item of previous) {
-    const key = item.row?.raw ?? formatLine({ ...item, isEnabled: true })
-    const normalized = key.replace(/\s+/g, ' ')
-    const ids = byText.get(normalized) ?? []
-    ids.push(item.id)
-    byText.set(normalized, ids)
+    const key = (item.row?.raw ?? formatLine({ ...item, isEnabled: true })).replace(/\s+/g, ' ')
+    const list = byText.get(key) ?? []
+    list.push(item)
+    byText.set(key, list)
   }
-  return rows.map((row) => {
-    const id = byText.get(row.raw.replace(/\s+/g, ' '))?.shift() ?? randomUUID()
+  const used = new Set<string>()
+  const ids = rows.map((row) => {
+    const item = byText.get(row.raw.replace(/\s+/g, ' '))?.shift()
+    if (item) used.add(item.id)
+    return item?.id
+  })
+  const byLine = new Map<number, string>()
+  for (const item of previous) if (item.row && !used.has(item.id)) byLine.set(item.row.start, item.id)
+  return ids.map((id, index) => {
+    if (id) return id
+    const inherited = byLine.get(rows[index].start)
+    if (!inherited || used.has(inherited)) return randomUUID()
+    used.add(inherited)
+    return inherited
+  })
+}
+
+const projectRows = (rows: NativeRow[], previous: Rule[] = []): Rule[] => {
+  const ids = assignIds(rows, previous)
+  return rows.map((row, index) => {
+    const id = ids[index]
     const form = asForm(row, id)
     if (form) return form
     const actions =

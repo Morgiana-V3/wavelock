@@ -4,7 +4,7 @@ import { request } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import type { PageState } from '@/module/debug'
-import { privacy } from '../capture'
+import { getPreview } from '../capture'
 import { readBuffer } from './transform'
 import { routeFor } from './connection'
 import type { Plan } from './match'
@@ -151,7 +151,7 @@ const createPages = () => {
       page.at = Date.now()
       if (page.log) {
         for (const entry of report.entries)
-          page.entries.push({ ...entry, at: page.at, text: privacy.getPreview(entry.text, 'text/plain') })
+          page.entries.push({ ...entry, at: page.at, text: getPreview(entry.text, 'text/plain') })
         page.entries = page.entries.slice(-200)
       }
       if (page.weinre) page.nodes = report.nodes

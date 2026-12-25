@@ -1,4 +1,4 @@
-/** 字段修改不得破坏未勾选的值，也不得把隐藏字段从预览还原到工作台。 */
+/** 字段修改不得破坏未勾选的值。 */
 import { describe, it, expect } from 'vitest'
 import { isJson, collectFields, fieldLabel, fieldList, type ResponseEdit } from '@/module/response'
 import { replaceFields } from '@/main/module/proxy/fields'
@@ -19,27 +19,23 @@ describe('JSON 字段编辑器', () => {
     expect(values.map((item) => fieldLabel(item.path))).toEqual([
       'result[0]["a.b"]',
       'result[0].enabled',
-      'count'
+      'result[0].key',
+      'count',
+      'apiKey',
+      'token',
+      'foo',
+      'phone'
     ])
-    expect(values.map((item) => item.path)).toEqual(edit.fields.map((field) => field.path))
     expect(collectFields('invalid')).toEqual([])
   })
-  it('拒绝同路径重复提交、危险键、隐藏字段和超长替换值', () => {
+  it('拒绝同路径重复提交、危险键和超长替换值', () => {
     expect(fieldList.safeParse(edit.fields).success).toBe(true)
     expect(fieldList.safeParse([...edit.fields, ...edit.fields]).success).toBe(false)
-    for (const key of [
-      '__proto__',
-      'constructor',
-      'prototype',
-      'authorization',
-      'cookie',
-      'password',
-      'session',
-      ''
-    ]) {
+    for (const key of ['__proto__', 'constructor', 'prototype', '']) {
       expect(fieldList.safeParse([{ path: [key], value: 'demo' }]).success).toBe(false)
     }
     expect(fieldList.safeParse([{ path: ['title'], value: 'a'.repeat(2049) }]).success).toBe(false)
+    expect(fieldList.safeParse([{ path: ['authorization'], value: '[已隐藏]' }]).success).toBe(true)
   })
   it('仅替换源文本中选中的基本类型，不重排、不舍入其他字段或移除换行', () => {
     const raw = '{\r\n "result": [{"a.b":"abc","enabled":true}], "count": 1,\n "number":90071992547409939 }'

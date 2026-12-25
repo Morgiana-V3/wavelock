@@ -14,7 +14,7 @@ const actions = {
   removeCertificate: '删除调试根证书和本地私钥',
   archiveDamagedCertificate: '归档受损的证书文件'
 }
-const contents = { rules: '规则原文', requests: '脱敏请求摘要', certificate: '公开证书' }
+const contents = { rules: '规则原文', requests: '请求摘要', certificate: '公开证书' }
 
 const confirmText = (call: ToolCall, state: Snapshot, command?: Command) => {
   switch (call.name) {

@@ -1,4 +1,4 @@
-/** 调试工具 IPC 入参。历史请求、断点和 HAR 均使用脱敏副本。 */
+/** 调试工具 IPC 入参。 */
 import { z } from 'zod'
 import type { Mobile } from '@/module/workbench'
 const id = z.string().uuid()
@@ -79,7 +79,7 @@ type Frame = {
   type: string
   text: string
   hex?: string
-  limited?: 'redacted' | 'truncated'
+  limited?: 'truncated'
   manual?: boolean
 }
 type Pause = {

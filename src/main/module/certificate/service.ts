@@ -3,7 +3,7 @@ import { randomUUID, X509Certificate } from 'node:crypto'
 import { readFile, unlink, lstat, rename } from 'node:fs/promises'
 import { file } from '@/main/lib/file'
 import { problem, getErrorCode } from '@/main/lib/result'
-import { privacy } from '@/main/module/capture'
+import { address as formatAddress } from '@/main/module/capture'
 import { getLocalProject, localSite, httpsLimit } from '@/module/https'
 import type { Destination } from '@/module/export'
 import type { HttpsCommand, HttpsState, CertificateInfo } from '@/module/https'
@@ -321,7 +321,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
       preview = null
       if (project && session.preview) {
         projectUrl = session.preview
-        preview = { origin: projectUrl.origin, target: project.origin, url: privacy.maskAddress(projectUrl) }
+        preview = { origin: projectUrl.origin, target: project.origin, url: formatAddress(projectUrl) }
       }
       activeSites = identities.map((item) =>
         item.site === localSite && preview ? preview.origin : item.site

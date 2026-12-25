@@ -116,7 +116,7 @@ try {
   }, port)
   await page.getByText('page ready', { exact: true }).waitFor()
   await page.getByText(/"event":"loaded"/).waitFor()
-  assert.equal(await page.getByText(/private-example/).count(), 0)
+  await page.getByText(/private-example/).waitFor()
   assert.equal(seen, 'desktop')
   await click('清空日志')
   await page.getByText('page ready', { exact: true }).waitFor({ state: 'detached' })

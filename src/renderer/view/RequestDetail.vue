@@ -55,7 +55,7 @@
         </span>
         <button
           class="copy-btn"
-          data-tip="复制脱敏网址"
+          data-tip="复制网址"
           aria-label="复制网址"
           @click="copy(current.url)"
         >
@@ -182,15 +182,6 @@
               <ChevronRight :size="14" />
               {{ tab === 'request' ? '请求头' : '响应头' }}
               <span class="count">{{ fields.length }}</span>
-              <span
-                v-if="omitted?.length"
-                class="omitted"
-                :aria-label="'已省略 ' + omitted.length + ' 项'"
-                :data-tip="'已省略 ' + omitted.join('、')"
-              >
-                <EyeOff :size="13" />
-                {{ omitted.length }}
-              </span>
             </summary>
             <FieldList
               v-if="fields.length"
@@ -204,7 +195,7 @@
             </p>
           </details>
           <details
-            v-if="tab === 'response' && (trailers.length || detail?.trailerOmitted?.length)"
+            v-if="tab === 'response' && trailers.length"
             open
             class="group"
           >
@@ -215,14 +206,6 @@
               <ChevronRight :size="14" />
               响应尾部字段
               <span class="count">{{ trailers.length }}</span>
-              <span
-                v-if="detail?.trailerOmitted?.length"
-                class="omitted"
-                :data-tip="'已省略 ' + detail.trailerOmitted.join('、')"
-              >
-                <EyeOff :size="13" />
-                {{ detail.trailerOmitted.length }}
-              </span>
             </summary>
             <FieldList
               v-if="trailers.length"
@@ -251,7 +234,7 @@
 <script lang="ts" setup>
 /** 当前请求的摘要、参数及已筛选正文。 */
 import { computed, shallowRef } from 'vue'
-import { ChevronRight, Copy, EyeOff, Maximize2, Minimize2, SlidersHorizontal } from 'lucide-vue-next'
+import { ChevronRight, Copy, Maximize2, Minimize2, SlidersHorizontal } from 'lucide-vue-next'
 import { limit } from '@/config/limit'
 import { isJson, collectFields, getKey, type FieldEdit } from '@/module/response'
 import { jsonSchema, type Rule } from '@/module/rule'
@@ -302,7 +285,9 @@ const facts = computed<[string, string][]>(() => {
             : '本机代理'
           : request.source === 'phone'
             ? '手机浏览器'
-            : '独立调试窗口'
+            : request.source === 'managed'
+              ? '托管浏览器（浏览器视角）'
+              : '独立调试窗口'
     },
     { label: '资源类型', value: labels[request.resource] },
     { label: '请求时间', value: new Date(request.startedAt).toLocaleTimeString('zh-CN', { hour12: false }) },
@@ -325,9 +310,6 @@ const headers = computed(() =>
 )
 const fields = computed(() => Object.entries(headers.value ?? {}))
 const trailers = computed(() => Object.entries(detail.value?.responseTrailers ?? {}))
-const omitted = computed(() =>
-  tab.value === 'request' ? detail.value?.requestOmitted : detail.value?.responseOmitted
-)
 const bodyHint = computed(() => {
   const row = props.current
   if (row?.method === 'CONNECT') return 'HTTPS 隧道没有可读正文'
@@ -369,7 +351,7 @@ const activeEdit = computed(() =>
 )
 const responseHint = computed(() => {
   if (detail.value?.changeNote) return detail.value.changeNote
-  if (!getKey(props.current) && body.value) return '当前请求方法或脱敏后的地址不支持从响应创建修改。'
+  if (!getKey(props.current) && body.value) return '当前请求方法或地址不支持从响应创建修改。'
   if (props.current?.rule === 'mock') return '本次使用固定 JSON。停用对应规则可恢复接口响应。'
   if (props.current?.changes) return '本次已修改 ' + props.current.changes + ' 个字段，其他值来自原服务。'
   if (activeEdit.value) return '已设置 ' + activeEdit.value.fields.length + ' 项字段修改，下一次请求生效。'
@@ -541,17 +523,9 @@ const { openSites } = useHttps()
       &[open] .subtitle > svg {
         transform: rotate(90deg);
       }
-      .count,
-      .omitted {
+      .count {
         color: var(--muted);
         font: 12px/18px var(--mono);
-      }
-      .omitted {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        margin-left: auto;
-        color: var(--subtle);
       }
     }
     .sample-btn {

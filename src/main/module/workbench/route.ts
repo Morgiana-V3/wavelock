@@ -50,8 +50,8 @@ const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent
         const selected = await dialog.showOpenDialog(window, {
           title: command.output
             ? command.original
-              ? '选择原文输出目录（可能含账号凭据，仅限本次会话）'
-              : '选择本次调试的脱敏报文目录'
+              ? '选择本次调试的原文输出目录（保留原始编码与报头）'
+              : '选择本次调试的报文目录'
             : '选择允许规则映射的资源目录',
           properties: ['openDirectory']
         })

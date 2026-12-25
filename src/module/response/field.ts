@@ -1,7 +1,6 @@
 /** 将可见的 JSON 展开成可编辑的基础字段。路径使用分段数组，键名中的点号与下标不会改变含义。 */
 import { z } from 'zod'
 import { limit } from '@/config/limit'
-import { hidden, privateName } from '@/tool/sensitive'
 import type { Traffic } from '@/type/traffic'
 
 /** 仅处理声明为 UTF-8 或不带字符集的 JSON 文档。 */
@@ -11,9 +10,7 @@ const isJson = (mime = '') =>
 
 const fieldLimit = { depth: 12, name: 160, text: 2048, fields: 32, bytes: 8192, routes: 32 } as const
 const safeKey = (key: string) =>
-  !privateName.test(key) &&
-  !['constructor', 'prototype', '__proto__'].includes(key) &&
-  !/[\x00-\x1f]/.test(key)
+  !['constructor', 'prototype', '__proto__'].includes(key) && !/[\x00-\x1f]/.test(key)
 const validNumber = (value: number) =>
   Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))
 const segment = z.union([
@@ -22,14 +19,7 @@ const segment = z.union([
 ])
 const fieldSchema = z.object({
   path: z.array(segment).min(1).max(fieldLimit.depth),
-  value: z.union([
-    z
-      .string()
-      .max(fieldLimit.text)
-      .refine((value) => !value.includes(hidden)),
-    z.boolean(),
-    z.number().refine(validNumber)
-  ])
+  value: z.union([z.string().max(fieldLimit.text), z.boolean(), z.number().refine(validNumber)])
 })
 type FieldEdit = z.infer<typeof fieldSchema>
 type ResponseEdit = { key: string; fields: FieldEdit[] }
@@ -60,15 +50,10 @@ const getKey = (request?: Traffic) => {
     return ''
   const url = URL.parse(request.url)
   if (!url || url.protocol !== 'https:' || request.url.length >= limit.urlChars) return ''
-  try {
-    if (decodeURIComponent(url.pathname).includes(hidden)) return ''
-  } catch {
-    return ''
-  }
   return responseKey(url, request.method)
 }
 
-/** 导出脱敏预览中现有的文本、数字与布尔值。跳过空值、认证字段、复杂键和深层数据。 */
+/** 导出预览中现有的文本、数字与布尔值。跳过空值、复杂键和深层数据。 */
 const collectFields = (text: string) => {
   const fields: FieldEdit[] = []
   const visit = (value: unknown, path: FieldEdit['path']) => {
@@ -82,7 +67,7 @@ const collectFields = (text: string) => {
     } else if (
       path.length &&
       (typeof value === 'boolean' ||
-        (typeof value === 'string' && value.length <= fieldLimit.text && !value.includes(hidden)) ||
+        (typeof value === 'string' && value.length <= fieldLimit.text) ||
         (typeof value === 'number' && validNumber(value)))
     ) {
       fields.push({ path, value })

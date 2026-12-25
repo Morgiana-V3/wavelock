@@ -117,7 +117,7 @@ const instruction = computed(
 const message = computed(() => {
   const { mode, counts } = props.info
   if (mode === 'off') return 'MCP 已关闭。选择只读或可操作，已配置的客户端即可连接。'
-  if (mode === 'read') return counts.read + ' 个查询工具 · 可查看规则和脱敏请求，读取原文需确认。'
+  if (mode === 'read') return counts.read + ' 个查询工具 · 可查看规则和完整请求，读取规则原文需确认。'
   return counts.total + ' 个工具 · 可编辑规则和操作工作台，敏感操作需确认。'
 })
 </script>

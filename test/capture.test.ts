@@ -1,6 +1,6 @@
-/** 内存记录的生命周期、脱敏边界及界面检索。 */
+/** 内存记录的生命周期、完整内容保留及界面检索。 */
 import { describe, expect, it, vi } from 'vitest'
-import { createCapture, privacy } from '@/main/module/capture'
+import { createCapture, getPreview } from '@/main/module/capture'
 import { createConditions, selectRequests } from '@/renderer/tool/traffic'
 import { getKey } from '@/module/response'
 import { limit } from '@/config/limit'
@@ -20,7 +20,7 @@ const input = {
 } as const
 
 describe('捕获范围', () => {
-  it('遮盖查询、认证头和嵌套敏感字段，保留重复查询及普通状态码', () => {
+  it('保留完整查询、认证头、嵌套字段和普通状态码', () => {
     const capture = createCapture(vi.fn())
     const id = capture.start(input)
     capture.finish(id, {
@@ -31,15 +31,15 @@ describe('捕获范围', () => {
     })
     const detail = capture.getDetail(id)!
     const url = capture.getRequests()[0].url
-    expect(url).not.toContain('private')
-    expect(url).not.toContain('#frag')
+    expect(url).toContain('key=private')
+    expect(url).toContain('#frag')
     expect(new URL(url).searchParams.getAll('status')).toEqual(['2', '3'])
-    expect(JSON.stringify(detail)).not.toContain('private')
-    expect(JSON.parse(detail.requestBody).title).toBe('display')
+    expect(JSON.stringify(detail)).toContain('private')
+    expect(JSON.parse(detail.requestBody).nested[0].accessToken).toBe('private')
     expect(JSON.parse(detail.responseBody).code).toBe(200)
-    expect(detail.responseHeaders).toEqual({})
+    expect(detail.responseHeaders['set-cookie']).toBe('private')
   })
-  it('HTTPS 筛选仅显示本次明细，遮盖过的路径不能创建字段修改', () => {
+  it('HTTPS 筛选仅显示本次明细，普通路径可以创建字段修改', () => {
     const capture = createCapture(vi.fn())
     const urls = [
       'https://app.test/private/13800000000',
@@ -56,8 +56,9 @@ describe('捕获范围', () => {
       })
     }
     const rows = capture.getRequests()
-    expect(getKey(rows[0])).toBe('')
-    expect(getKey(rows[1])).toEqual('GET https://app.test/normal')
+    expect(getKey(rows[0])).toBe('GET https://app.test/private/13800000000')
+    expect(getKey(rows[1])).toBe('GET https://app.test/normal')
+    expect(getKey(rows[3])).toBe('')
     const filter = { ...createConditions(), source: 'https' as const }
     expect(selectRequests(rows, filter)).toHaveLength(2)
     expect(selectRequests(rows, filter, rows.at(-1)!.startedAt + 1)).toEqual([])
@@ -97,23 +98,18 @@ describe('捕获范围', () => {
     ).toHaveLength(1)
     expect(rows[0].source).toBe('phone')
   })
-  it('回显字符串中的常见口令与认证字段一并遮盖，长文本仍能预览', () => {
-    expect(privacy.maskText('Authorization: Bearer test-value')).not.toContain('test-value')
-    expect(privacy.maskText('{"api-key":"not-public","test":"ok"}')).not.toContain('not-public')
-    const plain = 'x'.repeat(limit.previewBytes)
-    expect(privacy.maskText(plain)).toBe(plain)
+  it('正文预览保留原文，超长和缺失内容返回说明', () => {
+    const plain = '{"token":"private","test":"ok"}'
+    expect(getPreview(plain, 'application/json')).toBe(plain)
+    expect(getPreview('a'.repeat(limit.previewBytes + 1), 'text/plain')).toContain('上限')
+    expect(getPreview({ reason: 'large' }, 'application/json')).toBe('正文超过预览上限')
+    expect(getPreview({ reason: 'unavailable' }, 'application/json')).toBe('浏览器未保留正文')
   })
-  it('无效 JSON 和超长内容不回显', () => {
-    expect(privacy.getPreview('{"token":"private"', 'application/json')).not.toContain('private')
-    expect(privacy.getPreview('a'.repeat(limit.previewBytes + 1), 'text/plain')).toContain('上限')
-  })
-  it('缺失和超限的正文提示不会被错误解释成无效 JSON', () => {
-    expect(privacy.getPreview({ reason: 'large' }, 'application/json')).toBe('正文超过预览上限')
-    expect(privacy.getPreview({ reason: 'unavailable' }, 'application/json')).toBe('浏览器未保留正文')
-  })
-  it('缩进后超限的 JSON 预览仍然完整可解析', () => {
+  it('JSON 预览保持原文内容且完整可解析', () => {
     const data = Array.from({ length: 3100 }, () => ({ n: 1 }))
-    const preview = privacy.getPreview(JSON.stringify(data), 'application/json')
+    const text = JSON.stringify(data)
+    const preview = getPreview(text, 'application/json')
+    expect(preview).toBe(text)
     expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(limit.previewBytes)
     expect(JSON.parse(preview)).toHaveLength(data.length)
   })

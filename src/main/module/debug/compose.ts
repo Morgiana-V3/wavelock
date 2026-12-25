@@ -1,7 +1,7 @@
-/** 重放只使用可见的脱敏副本。构造请求和工作台共用同一套代理规则，不自动跟随重定向。 */
+/** 重放使用已记录的请求内容。构造请求和工作台共用同一套代理规则，不自动跟随重定向。 */
 import { validateHeaderName, validateHeaderValue } from 'node:http'
 import { limit } from '@/config/limit'
-import { privacy, type Capture } from '@/main/module/capture'
+import { getHeaders, getPreview, type Capture } from '@/main/module/capture'
 import type { RuleEngine } from '@/main/module/engine'
 import { inspectRequest } from '@/main/module/engine/inspect'
 import { readBuffer, decode } from '@/main/module/engine/transform'
@@ -17,8 +17,7 @@ const replay = async (capture: Capture, id: string) => {
   const detail = await capture.loadDetail(id, 'request')
   if (!entry || !detail || detail.requestPreview) throw problem('NO_BODY', '请求已移除或无法重放该正文。')
   const draft = payload.safeParse({ ...entry, headers: detail.requestHeaders, body: detail.requestBody })
-  if (!draft.success || /已隐藏/.test(JSON.stringify(draft.data)))
-    throw problem('REDACTED', '请在构造器中检查并补全脱敏内容。')
+  if (!draft.success) throw problem('INVALID_INPUT', '无法重放该请求。')
   return draft.data
 }
 const compose = async (
@@ -85,7 +84,7 @@ const compose = async (
     const status = reply.statusCode ?? 0
     const bytes = await readBuffer(reply, limit.previewBytes)
     const type = fields['content-type'] ?? 'text/plain'
-    const data = privacy.getPreview(await decode(bytes, reply.headers), type)
+    const data = getPreview(await decode(bytes, reply.headers), type)
     capture.finish(id, {
       headers: fields,
       trailers: reply.trailerPlan?.read(),
@@ -94,7 +93,7 @@ const compose = async (
       type,
       sizeBytes: bytes.length
     })
-    return { id, status, data: data.slice(0, 1024 * 1024), headers: privacy.getHeaders(fields) }
+    return { id, status, data: data.slice(0, 1024 * 1024), headers: getHeaders(fields) }
   } catch {
     capture.finish(id, { status: 0, error: '请求发送失败' })
     throw problem('SEND_FAILED', '发送失败，请检查地址、代理规则和目标证书。')

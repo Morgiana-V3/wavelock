@@ -1,4 +1,4 @@
-/** 右键菜单只改变视图，不改动代理配置、原始顺序或脱敏内容。 */
+/** 右键菜单只改变视图，不改动代理配置、原始顺序或内容。 */
 import { jsonField } from '@/renderer/tool/json-field'
 import { describe, expect, it, vi } from 'vitest'
 import { menuPosition, items } from '@/renderer/tool/menu'

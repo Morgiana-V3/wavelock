@@ -1,4 +1,4 @@
 export { createCapture } from './service'
 export type { Capture } from './service'
-export { privacy } from './privacy'
+export { address, getHeaders, getPreview, sanitize, describe } from './preview'
 export { readPreview, previewCapacity } from './decode'

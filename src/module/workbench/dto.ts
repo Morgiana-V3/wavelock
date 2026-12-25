@@ -33,9 +33,11 @@ const commandSchema = z.union([
       'pause',
       'forget',
       'disconnect',
-      'interfaces'
+      'interfaces',
+      'clearOverrides'
     ])
   }),
+  z.object({ kind: z.literal('managed'), action: z.enum(['open', 'show', 'close']) }),
   z.object({ kind: z.literal('connect'), address: z.ipv4() }),
   mutationSchema,
   fieldCommand,
@@ -46,7 +48,7 @@ const commandSchema = z.union([
 export type Command = z.infer<typeof commandSchema>
 
 type Target = {
-  /** 遮盖常见敏感字段后的目标网址 */
+  /** 当前调试目标的完整网址 */
   url: string
   /** 内置示例有独立的规则空间 */
   isDemo: boolean
@@ -100,6 +102,10 @@ export type Snapshot = {
   ruleText: string | null
   ruleIssues?: Record<number, string>
   rules: Rule[]
+  /** 仅在内存生效、到期自动撤销的临时规则段，前置于当前环境 */
+  overrides?: { id: string; label: string; expiresAt: number; count: number }[]
+  /** 本机 Chrome/Edge 托管会话，未启动时为 null */
+  managed?: { profile: string; pages: number; proxyPort: number | null; mocks: number } | null
   /** 由旧到新的会话摘要，不含正文 */
   requests: Traffic[]
   /** 本机服务提示，无消息时为空字符串 */
@@ -127,7 +133,7 @@ export type Desktop = {
   /** 预览使用独立的规则快照，不改动生效规则。 */
   preview: (text: string) => Promise<Result<Rule[]>>
   inspect: (input: Inspection) => Promise<Result<NativeHit[]>>
-  /** 按请求标识读取脱敏后的详情 */
+  /** 按请求标识读取详情 */
   detail: (id: string, side?: DetailSide) => Promise<Result<TrafficDetail>>
   /** 订阅活动会话，返回解除订阅函数 */
   subscribe: (onChange: (state: Update) => void) => () => void

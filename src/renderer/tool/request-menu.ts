@@ -1,4 +1,4 @@
-/** 请求行和详情共用同一份脱敏地址。选择复制时才按请求编号读取相应标头或正文。 */
+/** 请求行和详情共用同一份请求地址。选择复制时才按请求编号读取相应标头或正文。 */
 import { Copy, Terminal } from 'lucide-vue-next'
 import type { Traffic } from '@/type/traffic'
 import { toast } from '@/renderer/component/Toast'
@@ -19,7 +19,7 @@ const urlItems = (row: Traffic) => {
       ? {
           label: '复制为 cURL（PowerShell）',
           icon: Terminal,
-          run: () => copy(curl, '已复制脱敏网址的 cURL 命令')
+          run: () => copy(curl, '已复制 cURL 命令')
         }
       : false
   )

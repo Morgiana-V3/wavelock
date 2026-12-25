@@ -164,9 +164,12 @@ const openProject = async ({
     if (!address || typeof address === 'string' || address.port === targetPort)
       throw new Error('监听端口冲突')
     site.port = String(address.port)
-    const preview = changeOrigin(target, site.origin)
-    preview.hash = target.hash
-    return { preview, close, renew: gateway.renew, target: target.href }
+    const preview = (next: URL) => {
+      const value = changeOrigin(next, site.origin)
+      value.hash = next.hash
+      return value
+    }
+    return { preview: preview(target), close, renew: gateway.renew, target: target.href, retarget: preview }
   } catch {
     close()
     throw problem('LOCAL_PORT', '无法在本机创建 HTTPS 入口，请检查端口是否可用。')

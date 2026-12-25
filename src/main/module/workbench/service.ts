@@ -10,7 +10,7 @@ import { limit } from '@/config/limit'
 import type { ExportFile } from '@/main/lib/export'
 import type { Destination } from '@/module/export'
 import { problem, getErrorCode } from '@/main/lib/result'
-import { createCapture, privacy } from '@/main/module/capture'
+import { address, createCapture } from '@/main/module/capture'
 import { openBrowser } from '@/main/module/browser'
 import { openDemo } from '@/main/module/demo'
 import { getAddresses, openMobile } from '@/main/module/mobile'
@@ -19,6 +19,8 @@ import { createSystemProxy, type SystemPlatform } from '@/main/module/system'
 import { checkTargets } from '@/main/module/system/targets'
 import { openProxy } from '@/main/module/proxy'
 import { createRuleService } from '@/main/module/rule'
+import { createManagedBrowser } from '@/main/module/managed'
+import { join } from 'node:path'
 import { isLoopback, parseAddress } from '@/tool/address'
 import { getRuleSites } from '@/module/https'
 import type { Command, Snapshot, Update } from '@/module/workbench'
@@ -63,13 +65,20 @@ const createWorkbench = async (options: Options) => {
   let lastEdits: Snapshot['responseEdits'] | undefined
   let lastRules: Snapshot['rules'] | undefined
 
+  const summarizeManaged = () => {
+    const state = external.state()
+    return state.running
+      ? { profile: state.profile, pages: state.pages.length, proxyPort: state.proxyPort, mocks: state.mocks }
+      : null
+  }
+
   /** 生成轻量快照，正文通过独立接口查询。 */
   const snapshot = (): Snapshot => ({
     isMaximized: options.getMaximized(),
     recent: settings.recent,
     target: active
       ? {
-          url: privacy.maskAddress(active.url),
+          url: address(active.url),
           isDemo: Boolean(active.demo),
           isLocal: isLoopback(active.url),
           hasWindow: Boolean(active.browser),
@@ -90,9 +99,16 @@ const createWorkbench = async (options: Options) => {
     },
     ruleRevision: settings.ruleRevision,
     ruleText: settings.ruleText,
-    ruleIssues: settings.engine.ruleIssues,
+    ruleIssues: settings.ruleIssues,
     rules: settings.getRules(),
+    overrides: settings.overrides.map(({ id, label, expiresAt, rules }) => ({
+      id,
+      label,
+      expiresAt,
+      count: rules.length
+    })),
     requests: capture.getRequests(),
+    managed: external.running ? summarizeManaged() : null,
     isPaused: capture.isPaused,
     addresses,
     mobile: active?.mobile?.snapshot() ?? null,
@@ -117,6 +133,22 @@ const createWorkbench = async (options: Options) => {
 
   const capture = createCapture(schedule)
   const breaks = createBreaks(schedule)
+  const external = createManagedBrowser({
+    capture,
+    directory: join(options.system.directory, 'managed-browser'),
+    onChange: schedule
+  })
+  type ManagedLaunch = Omit<Parameters<typeof external.launch>[0], 'proxyPort'> & { useProxy: boolean }
+  /** 托管浏览器默认使用当前代理规则，代理未运行时按已保存端口自动启动；直连模式只做页面调试。 */
+  const launchManaged = async (input: ManagedLaunch) => {
+    const { useProxy, ...rest } = input
+    if (useProxy && !proxy) await startProxy()
+    return external.launch({ ...rest, proxyPort: useProxy ? proxy?.port : undefined })
+  }
+  const managed = {
+    ...external,
+    launch: (input: ManagedLaunch) => exclusive(() => launchManaged(input))
+  }
   let directory: string | undefined
   const debug = async (command: DebugCommand & { path?: string }): Promise<DebugResult> => {
     switch (command.kind) {
@@ -124,7 +156,7 @@ const createWorkbench = async (options: Options) => {
         return {
           targets: await checkTargets(
             options.system.executable,
-            settings.getRules(),
+            settings.getEffectiveRules(),
             capture.getRequests(),
             proxy?.port ?? settings.port
           )
@@ -178,7 +210,7 @@ const createWorkbench = async (options: Options) => {
           command.kind === 'compose' ? command.input : await replay(capture, command.id),
           capture,
           settings.engine,
-          settings.getRules(),
+          settings.getEffectiveRules(),
           proxy?.port ?? 0,
           directory
         )
@@ -209,7 +241,7 @@ const createWorkbench = async (options: Options) => {
 
   const system = createSystemProxy({
     ...options.system,
-    getRules: settings.getRules,
+    getRules: settings.getEffectiveRules,
     notify
   })
   try {
@@ -219,7 +251,7 @@ const createWorkbench = async (options: Options) => {
   }
 
   const certificate = await createCertificateService({
-    getRuleSites: () => getRuleSites(settings.getRules()),
+    getRuleSites: () => getRuleSites(settings.getEffectiveRules()),
     platform: options.certificate,
     notify,
     onChange: schedule,
@@ -247,7 +279,7 @@ const createWorkbench = async (options: Options) => {
       isDemo: Boolean(target.demo),
       capture,
       engine: settings.engine,
-      getRules: settings.getRules,
+      getRules: settings.getEffectiveRules,
       getDirectory: () => directory,
       onError: (message) => {
         if (active === target) {
@@ -301,7 +333,7 @@ const createWorkbench = async (options: Options) => {
       isDemo: Boolean(target.demo),
       capture,
       engine: settings.engine,
-      getRules: settings.getRules,
+      getRules: settings.getEffectiveRules,
       getDirectory: () => directory,
       onChange: schedule
     })
@@ -320,7 +352,7 @@ const createWorkbench = async (options: Options) => {
       port: isAutomatic ? 0 : settings.port,
       capture,
       engine: settings.engine,
-      getRules: settings.getRules,
+      getRules: settings.getEffectiveRules,
       isRecordingAll: () => settings.isRecordingAll
     })
     try {
@@ -444,6 +476,24 @@ const createWorkbench = async (options: Options) => {
       case 'configure':
         if (proxy && command.port !== proxy.port) throw problem('PROXY_RUNNING', '请先停止代理再更换端口。')
         return settings.update(command)
+      case 'managed':
+        if (command.action === 'close') {
+          await external.close()
+          return
+        }
+        if (external.running) return external.show()
+        await launchManaged({
+          profile: 'default',
+          channel: 'auto',
+          useProxy: true,
+          bypass: [],
+          width: 1280,
+          height: 860
+        })
+        return
+      case 'clearOverrides':
+        await removeOverrides()
+        return
       default: {
         const previous = settings.activeId
         const version = settings.engine.version
@@ -460,26 +510,74 @@ const createWorkbench = async (options: Options) => {
           proxy?.edits.clear()
           await proxy?.startLan(undefined, certificate.publicRoot)
         }
-        await certificate.syncRules()
-        proxy?.refresh()
-        await system.refresh()
-        await active?.browser?.refresh().catch(() => {
-          notify('规则已保存，独立窗口需要重新打开才能应用。')
-        })
+        await syncRuntime()
       }
     }
   }
 
+  /** 生效规则变化后同步 HTTPS 站点、代理连接、系统 PAC 和独立窗口的拦截范围。 */
+  const syncRuntime = async () => {
+    await certificate.syncRules()
+    proxy?.refresh()
+    await system.refresh()
+    await active?.browser?.refresh().catch(() => {
+      notify('规则已保存，独立窗口需要重新打开才能应用。')
+    })
+  }
+
   /** 防止快速点击造成两次启动或并发写入同一配置。 */
-  const run = async (command: Exclude<Command, { kind: 'window' }>) => {
+  const exclusive = async <T>(action: () => Promise<T>) => {
     if (isBusy || isDisposed) throw problem('BUSY', '当前操作尚未完成。')
     isBusy = true
     try {
-      await execute(command)
+      return await action()
     } finally {
       isBusy = false
       schedule()
     }
+  }
+  const run = (command: Exclude<Command, { kind: 'window' }>) => exclusive(() => execute(command))
+
+  /** 临时规则只在内存中生效，到期由计时器撤销，忙碌时稍后重试。 */
+  const overrideTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const expire = (id: string) => {
+    overrideTimers.delete(id)
+    if (isDisposed) return
+    if (isBusy) {
+      overrideTimers.set(
+        id,
+        setTimeout(() => expire(id), 500)
+      )
+      return
+    }
+    void exclusive(async () => {
+      if (!(await settings.removeOverrides([id]))) return
+      await syncRuntime()
+      notify('临时规则已到期，已自动撤销。')
+    }).catch((error) => console.warn('撤销临时规则失败', getErrorCode(error)))
+  }
+  const overrides = {
+    add: (input: { text: string; label?: string; ttlMs: number }) =>
+      exclusive(async () => {
+        const item = await settings.addOverride(input)
+        overrideTimers.set(
+          item.id,
+          setTimeout(() => expire(item.id), input.ttlMs)
+        )
+        await syncRuntime()
+        return item
+      }),
+    remove: (ids?: string[]) => exclusive(() => removeOverrides(ids)),
+    list: () => settings.overrides
+  }
+  async function removeOverrides(ids?: string[]) {
+    const removed = await settings.removeOverrides(ids)
+    for (const id of ids ?? [...overrideTimers.keys()]) {
+      clearTimeout(overrideTimers.get(id))
+      overrideTimers.delete(id)
+    }
+    if (removed) await syncRuntime()
+    return removed
   }
 
   /** 查找内存中的请求详情，淘汰后返回可见提示。 */
@@ -493,6 +591,9 @@ const createWorkbench = async (options: Options) => {
   const dispose = () => {
     isDisposed = true
     clearTimeout(timer)
+    for (const item of overrideTimers.values()) clearTimeout(item)
+    overrideTimers.clear()
+    external.dispose()
     breaks.clear()
     settings.close()
     system.dispose()
@@ -510,6 +611,8 @@ const createWorkbench = async (options: Options) => {
     inspect: settings.engine.inspect,
     snapshot,
     run,
+    overrides,
+    managed,
     detail,
     schedule,
     dispose,

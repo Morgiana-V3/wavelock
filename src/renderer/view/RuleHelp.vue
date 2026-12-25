@@ -111,7 +111,7 @@ const examples = [
   },
   {
     title: '保存和标记',
-    note: '在规则资源选择脱敏或原文目录。Raw 同时保存起始行和头部',
+    note: '在规则资源选择文本或原文目录。Raw 同时保存起始行和头部',
     code: 'app.test/api reqWrite://./request.txt resWriteRaw://./reply.http style://color=@176640'
   },
   {

@@ -111,8 +111,8 @@ const testProject = async () => {
     assert.equal(first.https.certificate.fingerprint, root.fingerprint256)
     assert.equal(first.https.certificate.isTrusted, true)
     assert.equal(first.https.preview.target, origin)
-    assert(!JSON.stringify(first.https).includes('private'))
     const url = first.https.preview.origin
+    assert.equal(first.https.preview.url, url + '/app?token=private#section')
     assert.equal(first.https.certificate.sites.length, 1)
     assert.equal(first.https.certificate.isLegacy, false)
     assert.equal(

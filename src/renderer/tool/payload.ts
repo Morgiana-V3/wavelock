@@ -1,4 +1,4 @@
-/** 只处理已脱敏的显示文本。缩进基于词项，避免把长整数和重复字段再次序列化。 */
+/** 只处理预览显示文本。缩进基于词项，避免把长整数和重复字段再次序列化。 */
 import type { PreviewReason } from '@/type/traffic'
 import { limit } from '@/config/limit'
 
@@ -96,8 +96,7 @@ const hintFor = (reason: PreviewReason) => {
     encoding: '正文解码失败',
     unavailable: '浏览器未保留正文',
     binary: '暂不支持预览此格式',
-    evicted: '较早的正文已释放',
-    invalid: 'JSON 不完整，已隐藏敏感内容'
+    evicted: '较早的正文已释放'
   }
   return descriptions[reason]
 }

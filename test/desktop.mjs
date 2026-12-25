@@ -444,7 +444,7 @@ const run = async (isRestart = false) => {
     await testHttps()
     assert.deepEqual(errors, [])
     console.log(
-      '桌面验收通过：目标隔离、真实请求、正文、筛选、Mock、暂停、转发、重开、清空、站点隔离、摘要导出、可视化规则、环境、端口冲突、手动代理、Edge 自动配置和脱敏。'
+      '桌面验收通过：目标隔离、真实请求、正文、筛选、Mock、暂停、转发、重开、清空、站点隔离、摘要导出、可视化规则、环境、端口冲突、手动代理和 Edge 自动配置。'
     )
   } catch (error) {
     for (const [index, page] of app.windows().entries()) {

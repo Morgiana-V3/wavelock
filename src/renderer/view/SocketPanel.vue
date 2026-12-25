@@ -148,13 +148,7 @@
           <span class="grow">
             {{ time(selected.at) }} · {{ selected.direction === 'send' ? '发往服务端' : '发往客户端' }} ·
             {{ types[selected.type] }} · {{ selected.size }} B
-            {{
-              selected.limited === 'truncated'
-                ? ' · 预览已截断'
-                : selected.limited === 'redacted'
-                  ? ' · 已脱敏'
-                  : ''
-            }}
+            {{ selected.limited === 'truncated' ? ' · 预览已截断' : '' }}
           </span>
           <button
             v-if="formatted"
@@ -181,7 +175,7 @@
           <button
             v-if="flow && ['text', 'binary'].includes(selected.type)"
             :disabled="!!selected.limited || busy"
-            :data-tip="selected.limited ? '脱敏或截断的消息不能重发' : '填入编辑框，确认后发送'"
+            :data-tip="selected.limited ? '截断的消息不能重发' : '填入编辑框，确认后发送'"
             @click="replay(selected)"
           >
             编辑重发

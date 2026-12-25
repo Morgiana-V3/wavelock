@@ -1,11 +1,11 @@
-/** 只验证请求详情的解码、脱敏、临时存储及按需显示。 */
+/** 只验证请求详情的解码、临时存储及按需显示。 */
 import { mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, deflateSync, gzipSync, zstdCompressSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { limit } from '@/config/limit'
-import { readPreview, createCapture, privacy } from '@/main/module/capture'
+import { readPreview, createCapture, getPreview, address, getHeaders } from '@/main/module/capture'
 import { createBodyCache } from '@/main/module/capture/cache'
 import { pageOffsets, prettyJson, splitSourceMap } from '@/renderer/tool/payload'
 
@@ -36,30 +36,30 @@ describe('详情预览', () => {
     const input =
       '{"n":9007199254740993123,"n":1e-8,"items":[{},true,null,[]],"label":"x\\"}]y","password":{"key":"private"}}'
     const raw = readPreview(brotliCompressSync(deflateSync(input)), 'text/plain', 'deflate, br')
-    const masked = privacy.getPreview(raw, 'text/plain')
+    const preview = getPreview(raw, 'text/plain')
     expect(readPreview(zstdCompressSync(input), 'application/json', 'zstd')).toBe(input)
     const capture = createCapture(() => {})
     const id = capture.start({ ...fixture, type: '' })
     capture.finish(id, { status: 200, body: raw, type: 'text/plain' })
     expect(capture.getRequests()[0].resource).toBe('api')
-    expect(masked).toBe(input.replace('{"key":"private"}', '"[已隐藏]"'))
-    const display = prettyJson(masked)!
+    expect(preview).toBe(input)
+    const display = prettyJson(preview)!
     expect(display).toContain('\n  "n": 9007199254740993123,\n  "n": 1e-8')
-    expect(JSON.parse(display)).toEqual(JSON.parse(masked))
-    expect(prettyJson(JSON.stringify(masked))).toBe(display)
+    expect(JSON.parse(display)).toEqual(JSON.parse(preview))
+    expect(prettyJson(JSON.stringify(preview))).toBe(display)
     expect(prettyJson('not json')).toBeUndefined()
     expect(prettyJson('{')).toBeUndefined()
     expect(prettyJson('null', true)).toBe('null')
   })
-  it('脱敏参数和表单中的嵌套 JSON，保留无等号参数与重复键', () => {
+  it('保留参数和表单中的嵌套 JSON，完整保留无等号参数与重复键', () => {
     const data = 'data=' + encodeURIComponent('{"name":"ok","token":"private"}') + '&a=1&a=2&b'
-    const text = privacy.getPreview(data, 'application/x-www-form-urlencoded')
-    expect(decodeURIComponent(text)).toContain('"token":"[已隐藏]"')
-    expect(text).toContain('&a=1&a=2&b')
-    expect(privacy.maskAddress(fixture.url)).toMatch(/\?import&ids=1&ids=2&token=/)
-    const value = privacy.getHeaders({ Referer: fixture.url.href, Cookie: 'private', ETag: 'version' })
+    const text = getPreview(data, 'application/x-www-form-urlencoded')
+    expect(text).toBe(data)
+    expect(address(fixture.url)).toBe(fixture.url.href)
+    const value = getHeaders({ Referer: fixture.url.href, Cookie: 'private', ETag: 'version' })
     expect(value.etag).toBe('version')
-    expect(JSON.stringify(value)).not.toContain('private')
+    expect(value.cookie).toBe('private')
+    expect(value.referer).toBe(fixture.url.href)
   })
   it('仅折叠脚本末尾内联 Source Map，分段拼接不丢 Unicode 字符', () => {
     const code = 'export default "/icon.webp"'
@@ -107,11 +107,11 @@ describe('详情预览', () => {
       const summary = await capture.loadDetail(id, 'none')
       expect(summary?.responseBody).toBe('')
       expect(summary?.requestBody).toBe('')
-      expect(summary?.requestOmitted).toContain('authorization')
+      expect(summary?.requestHeaders.authorization).toBe('Bearer private')
       const request = await capture.loadDetail(id, 'request')
       expect(request?.responseBody).toBe('')
       expect(JSON.parse(request!.requestBody).value).toBe(value)
-      expect(request?.requestBody).not.toContain('private')
+      expect(request?.requestBody).toContain('private')
       const response = await capture.loadDetail(id, 'response')
       expect(response?.requestBody).toBe('')
       expect(response?.responseBody).toBe(content)

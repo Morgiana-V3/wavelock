@@ -201,7 +201,7 @@ it('资源目录按剩余路径映射，越界访问失败', async () => {
   await engine.apply(base + '\napp.test/api/ file://./')
   expect((await compose(missing, capture, engine, [], 0, root)).status).toBe(404)
 })
-it('构造、脱敏重放和 HAR 往返', async () => {
+it('构造、完整重放和 HAR 往返', async () => {
   const { capture, engine, base } = await setup()
   await engine.apply(base)
   const result = await compose(
@@ -213,10 +213,10 @@ it('构造、脱敏重放和 HAR 往返', async () => {
   )
   expect(result.status).toBe(201)
   const draft = await replay(capture, result.id)
-  expect(draft.headers.authorization).toBeUndefined()
+  expect(draft.headers.authorization).toBe('Bearer test-secret')
   expect((await compose(draft, capture, engine, [], 0)).status).toBe(201)
   const { data } = await archive(capture)
-  expect(data).not.toContain('test-secret')
+  expect(data).toContain('test-secret')
   capture.clear()
   expect(restore(capture, data).count).toBe(2)
   expect(capture.getRequests()[0].status).toBe(201)

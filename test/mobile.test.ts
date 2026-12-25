@@ -80,8 +80,8 @@ describe('单站点手机调试', () => {
       expect((await result.json()).title).toBe('午夜鲸声')
       expect(capture.getRequests()).toHaveLength(1)
       expect(capture.getRequests()[0].source).toBe('phone')
-      expect(JSON.stringify(capture.getRequests())).not.toContain('private')
-      expect(JSON.stringify(capture.getDetail(capture.getRequests()[0].id))).not.toContain(cookie)
+      expect(capture.getRequests()[0].url).toContain('secret=private')
+      expect(capture.getDetail(capture.getRequests()[0].id)?.requestHeaders.cookie).toBe(cookie)
     } finally {
       dispose()
     }

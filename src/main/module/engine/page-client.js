@@ -29,9 +29,7 @@ function startPage(script) {
           budget--
           const entry = Object.getOwnPropertyDescriptor(value, key)
           if (!entry || !('value' in entry)) continue
-          result[key] = /password|token|cookie|authorization|secret|session/i.test(key)
-            ? '***'
-            : copy(entry.value, depth - 1)
+          result[key] = copy(entry.value, depth - 1)
         }
         return result
       }

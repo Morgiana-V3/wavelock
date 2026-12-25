@@ -1,7 +1,7 @@
 /** 到期自动放行，用户取消、连接中断或代理停止时清理等待项。 */
 import { randomUUID } from 'node:crypto'
 import type { Pause, DebugCommand } from '@/module/debug'
-import { privacy } from '@/main/module/capture'
+import { address, getPreview } from '@/main/module/capture'
 import { problem } from '@/main/lib/result'
 type Decision = Extract<DebugCommand, { kind: 'release' }>
 const createBreaks = (change: () => void = () => {}) => {
@@ -26,11 +26,11 @@ const createBreaks = (change: () => void = () => {}) => {
     const id = randomUUID()
     const item = {
       id,
-      url: privacy.maskAddress(url),
+      url: address(url),
       stage: side,
       expires: Date.now() + 60000,
       status,
-      body: body === undefined ? undefined : privacy.getPreview(body, 'text/plain')
+      body: body === undefined ? undefined : getPreview(body, 'text/plain')
     }
     return new Promise<Decision | undefined>((resolve) => {
       const cancel = () => finish()

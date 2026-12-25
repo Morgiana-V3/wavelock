@@ -1,7 +1,6 @@
 /** QuickJS 只接收当前阶段的 JSON 副本，不能调用桌面或 Node。 */
 import variant from '@jitl/quickjs-singlefile-cjs-release-sync'
 import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline } from 'quickjs-emscripten-core'
-import { privacy } from '@/main/module/capture'
 import { compile } from './compile'
 import { resolve } from './match'
 import { originalRequest } from './plugin'
@@ -93,7 +92,7 @@ const applyScript = async (plan: Plan, side: 'req' | 'res', url: URL, method: st
     (a) => a.type === side + 'Script' || (a.type === 'plugin' && !a.hook?.native)
   )
   if (!script) return plan
-  const context = JSON.stringify({ url: privacy.maskAddress(url), method, statusCode: status, phase: side })
+  const context = JSON.stringify({ url: url.href, method, statusCode: status, phase: side })
   const code =
     pluginContext(plan, script, url.hostname) +
     'const {url,method,statusCode,phase}=' +

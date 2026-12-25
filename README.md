@@ -122,9 +122,9 @@ X-Request-Id: mock-42
 
 在「规则资源」选定本地目录后，也可以使用 `trailers://./tail.txt`、`htmlBody://./page.html`、`cssBody://./theme.css` 和 `jsBody://./app.js`。正文文件只在响应类型匹配时读取。
 
-「请求详情 → 响应」单独列出尾部字段。HAR 使用 `_trailers` 扩展字段保留脱敏后的值。`responseFor` 支持逗号分隔的 IP，通过 `x-whistle-response-for` 传递，仅在显式配置该规则时写入。
+「请求详情 → 响应」单独列出尾部字段。HAR 使用 `_trailers` 扩展字段保留尾部字段的值。`responseFor` 支持逗号分隔的 IP，通过 `x-whistle-response-for` 传递，仅在显式配置该规则时写入。
 
-`reqScript://{name}`、`resScript://{name}` 和 `plugin://{name}` 在 QuickJS 内执行，脚本可读取脱敏的 `url`、`method`、`phase` 和响应阶段的 `statusCode`。例如 `if (phase === "res") rules.push("resHeaders://(x-env=dev)")`。仅接受当前阶段的改写指令。脚本环境没有 Node 或远程模块加载权限。
+`reqScript://{name}`、`resScript://{name}` 和 `plugin://{name}` 在 QuickJS 内执行，脚本可读取 `url`、`method`、`phase` 和响应阶段的 `statusCode`。例如 `if (phase === "res") rules.push("resHeaders://(x-env=dev)")`。仅接受当前阶段的改写指令。脚本环境没有 Node 或远程模块加载权限。
 
 ### 请求、跳转与标记
 
@@ -150,8 +150,8 @@ app.test/submit resWrite://./reply.json resWriteRaw://./reply.http
 
 `Write` 保存正文，`WriteRaw` 还保存起始行和头部。GET 等无请求体的方法和 204 等无响应体的状态只生成对应的 Raw 文件。文件名会拼接匹配条件之后的路径。比如 `app.test/api/ resWrite://./reply/` 命中 `/api/user/info.json`，201 响应会保存到 `reply/user/info.json.201`。200 响应不加状态码。若要固定文件名，可用 `$app.test/submit` 精确匹配。
 
-- **选择脱敏目录** 会过滤敏感字段。单份最多 24 MiB，收集中的副本合计最多 48 MiB，跳过多段表单。
-- **选择原文目录** 会将解压后的正文流式写入磁盘，保留查询和报文头中的原始值，可能含有登录凭据。此模式不改变历史记录、HAR 或 MCP 的脱敏策略。Raw 文件呈现代理处理后的 HTTP 报文，不能还原 TLS 密文或 HTTP 分块边界。
+- **选择文本目录** 会保存解码后的正文和报文头，保留完整字段。单份最多 24 MiB，收集中的副本合计最多 48 MiB，跳过多段表单。
+- **选择原文目录** 会将解压后的正文流式写入磁盘，保留原始编码、查询和报文头的原始值。Raw 文件呈现代理处理后的 HTTP 报文，不能还原 TLS 密文或 HTTP 分块边界。
 
 默认保留重名文件。与 2.9.85 一样，`enable://forceReqWrite` 同时允许覆盖请求和响应文件。写入仅限选定目录，拒绝目录越界和可执行文件名。
 
@@ -215,13 +215,13 @@ api.test sniCallback://choose(dev)
 - 右键请求可筛选域名、定位规则或创建规则。`Ctrl` 点选、`Shift` 连选后可批量复制地址。**暂停记录** 期间已启用的规则继续生效。
 - 保留最近 500 条记录。单份正文预览上限为 32 MiB，超过 64 KiB 的预览加密暂存，缓存总预算为 512 MiB。JSON 字段修改单独限制为 64 KiB。导出或分享前请检查敏感信息。
 
-打开 **网络请求 → 网络工具**，可以构造请求、查看 WebSocket 消息帧、设置断点、导入或导出 HAR 1.2。右键请求可编辑并重放。重放使用脱敏副本，必要时手动补齐字段。断点 60 秒后自动放行。HAR 包含可用的文本和栅格图片，导入只添加历史记录，超过 500 条时较早记录会被淘汰。
+打开 **网络请求 → 网络工具**，可以构造请求、查看 WebSocket 消息帧、设置断点、导入或导出 HAR 1.2。右键请求可编辑并重放。重放使用已记录的请求内容。断点 60 秒后自动放行。HAR 包含可用的文本和栅格图片，导入只添加历史记录，超过 500 条时较早记录会被淘汰。
 
 手机代理仅在所选局域网网卡监听，扫码后按来源 IP 限定访问，一小时后关闭。仅在可信网络内使用。手机需要单独信任本机调试证书，结束后移除证书并关闭手机代理。忽略系统代理或固定证书的应用可能无法调试。
 
 ### 上游选择与弱网模拟
 
-在规则资源导入 `route.pac`，使用 `app.test pac://{route.pac}`。也可在已选资源目录放置文件，使用 `pac://./route.pac`。上游 PAC 接收改写后的脱敏网址和主机名，显式代理优先。与主机映射组合时加 `enable://proxyHost`。支持 `DIRECT`、单个 `PROXY`、`HTTP`、`HTTPS`、`SOCKS` 或 `SOCKS5`，代理后可追加 `; DIRECT`。脚本限 512 KiB，在隔离环境中运行，支持域名、通配符和 IPv4 网段判断，暂不联网下载脚本或查询 DNS。
+在规则资源导入 `route.pac`，使用 `app.test pac://{route.pac}`。也可在已选资源目录放置文件，使用 `pac://./route.pac`。上游 PAC 接收改写后的网址和主机名，显式代理优先。与主机映射组合时加 `enable://proxyHost`。支持 `DIRECT`、单个 `PROXY`、`HTTP`、`HTTPS`、`SOCKS` 或 `SOCKS5`，代理后可追加 `; DIRECT`。脚本限 512 KiB，在隔离环境中运行，支持域名、通配符和 IPv4 网段判断，暂不联网下载脚本或查询 DNS。
 
 `app.test reqSpeed://128 resSpeed://512 resDelay://300` 将 HTTP 上传和下载分别限制在 128 和 512 kbit/s，并延迟响应 300 毫秒。
 
@@ -229,7 +229,7 @@ api.test sniCallback://choose(dev)
 
 在「网络请求」选择 **WS**，点开 101 请求的 **消息帧**。可按方向、类型或内容筛选，选择一条展开 JSON、原文或十六进制。每条连接保留最近 200 条消息，清空消息不会断开连接。
 
-在活动连接中选择服务端或客户端，输入文本、JSON、Hex 或 Ping，按 `Ctrl+Enter` 发送。手动消息独立于暂停和忽略设置。「编辑重发」只填入草稿。脱敏或截断的消息不能直接重发。文本预览最多 8192 个字符，二进制预览最多 8192 字节，单次发送上限为 256 KiB，Ping 上限为 125 字节。
+在活动连接中选择服务端或客户端，输入文本、JSON、Hex 或 Ping，按 `Ctrl+Enter` 发送。手动消息独立于暂停和忽略设置。「编辑重发」只填入草稿。截断的消息不能直接重发。文本预览最多 8192 个字符，二进制预览最多 8192 字节，单次发送上限为 256 KiB，Ping 上限为 125 字节。
 
 ## Agent 接入（MCP）
 
@@ -242,6 +242,33 @@ api.test sniCallback://choose(dev)
 `wavelock_debug_status` 和 `wavelock_frames` 可读取调试与消息转发状态。`wavelock_frame_flow`、`wavelock_compose`、`wavelock_replay`、`wavelock_breakpoint`、`wavelock_resume`、`wavelock_har_import`、`wavelock_har_export` 和 `wavelock_phone_proxy` 需要桌面确认。
 
 开发版入口为 `out/main/mcp.js`，通过本机管道连接正在运行的工作台。移动项目后请更新客户端配置。只向可信的本机客户端开放权限。
+
+### 临时规则
+
+`wavelock_rules_override` 把一段规则前置于当前环境，对本机代理、系统代理、HTTPS 和独立窗口立即生效，优先于环境原文。默认 30 分钟后自动撤销，最长 240 分钟，最多同时 8 段。临时规则只在内存中，不改动原文和 `revision`，退出应用即消失。`wavelock_rules_overrides` 查看，`wavelock_rules_override_clear` 撤销。
+
+### 托管浏览器
+
+在侧栏点击 **浏览器** 即可打开，窗口里是浏览器自带的新标签页，直接输入网址；地址栏、多标签页、右键菜单、开发者工具和扩展都与日常使用的 Chrome 一致。浏览器运行时再次点击会回到窗口，顶部状态条可以显示或关闭它。Agent 用 `wavelock_browser_launch` 打开的是同一个会话，未指定 `page` 时操作用户当前看到的标签页。
+
+独立窗口只允许同源导航，无法完成 Google 等第三方登录。托管浏览器使用本机 Chrome 或 Edge（也可用环境变量 `WAVELOCK_BROWSER` 指定 Chromium 内核浏览器），用于跑通真实登录和跨站流程：
+
+- 资料目录位于应用数据的 `managed-browser/profiles/<profile>`，与日常浏览器隔离，登录态在关闭后保留，便于复测。`wavelock_browser_profiles` 列出，`wavelock_browser_profile_clear` 经确认后删除。
+- 默认使用当前代理规则：代理未运行时按已保存端口自动启动，`localhost` 等本机地址也走规则，不需要安装浏览器扩展。`bypass` 列出直连的主机，例如 `*.example.com`。`useProxy: false` 时直连，只做页面调试。
+- 通过调试管道（`--remote-debugging-pipe`）控制，不开放调试端口。启动参数不含自动化标记。
+- 页面请求以 **托管浏览器** 来源记录，包括直连、浏览器缓存、CORS 失败和模拟响应，`source: 'managed'` 可筛选。请求头值、Cookie 和正文完整记录。
+
+页面操作：`page_snapshot` 返回无障碍树，交互元素带 `ref`；`page_click`、`page_fill`、`page_press` 按 `ref`、CSS 选择器或可见文字定位，点击前检查遮挡；`page_wait` 等待元素、文字、地址、加载或网络空闲；`requests_wait` 等待指定请求完成；`page_navigate`、`page_tabs`、`page_viewport`、`page_dialog` 控制页面；`page_screenshot` 保存截图并可内联返回；`page_console` 读取控制台输出和异常；`page_cookies` 返回 Cookie 的名称、域、路径、属性和值。`page_eval` 能读取登录态，每次需要桌面确认。
+
+`wavelock_mock_set` 只作用于托管浏览器，在请求发出前拦截，可返回指定状态码和 JSON 或文本，模拟延迟、断网、连接重置、超时，并限定方法、命中次数和有效期，自动应答跨域预检。需要对所有客户端生效时改用临时规则，例如 `api.test/v1/user statusCode://500`。
+
+一个典型流程：
+
+1. 需要时 `wavelock_rules_override` 把线上域名临时转到本地项目。
+2. 用户点击侧栏 **浏览器**，或 Agent 调用 `wavelock_browser_launch`（可传 `url`、`profile`、`bypass`）。首次需要登录时由用户在窗口中完成。
+3. `wavelock_page_snapshot` 取得 `ref`，`page_fill`、`page_click` 操作，`requests_wait` 等待提交接口，`request_detail` 核对请求和响应。
+4. 用 `mock_set` 模拟失败或延迟，复查界面处理，`page_console` 查看报错。
+5. 结束后 `wavelock_browser_close`、`wavelock_rules_override_clear`。
 
 ## 常见问题
 
@@ -266,6 +293,7 @@ api.test sniCallback://choose(dev)
 | `npm run test:parity` | 核对路由、认证、跳转、响应以及目录和落盘内容。可选设置 `WAVELOCK_WHISTLE_REF` 为独立安装 Whistle 2.9.85 的目录（包含 `node_modules`），在单独进程里重新核对基准 |
 | `npm run build` / `npm start` | 构建到 `out/`，再启动预览 |
 | `npm run test:editor` / `npm run test:system` | 分别验证规则编辑和系统代理 |
+| `npm run test:managed-desktop` | 用本机 Chrome 或 Edge 验证临时规则、托管浏览器、页面操作和模拟响应 |
 | `npm run package:win` | 生成 `release/WAVELOCK-<版本号>/` 便携目录 |
 
 依赖、构建输出、调试截图、日志、证书和本机配置不进入版本库。

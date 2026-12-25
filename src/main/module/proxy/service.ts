@@ -158,9 +158,12 @@ const openProxy = async (
     let nextLocal: typeof local
     try {
       if (project && gateway) {
-        if (local?.target === project.href) {
+        // 同一本地项目只更新目标地址，避免重新监听时抢占端口导致入口地址变化。
+        if (local && new URL(local.target).origin === project.origin) {
           nextLocal = local
           nextLocal.renew(gateway)
+          nextLocal.target = project.href
+          nextLocal.preview = nextLocal.retarget(project)
         } else nextLocal = await openProject({ context, identity: gateway, events, target: project })
       }
       if (isClosed) throw problem('PROXY_CLOSED', '代理已停止。')

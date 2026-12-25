@@ -283,7 +283,7 @@ describe('项目调试与证书信任', () => {
     const local = cert.snapshot().preview!
     expect(local.origin).toMatch(/^https:\/\/127\.0\.0\.1:\d+$/)
     expect(local.target).toBe(backend.origin)
-    expect(local.url).not.toContain('private-secret')
+    expect(local.url).toBe(local.origin + '/app?token=private-secret#/start')
     expect(cert.getProjectUrl()).toBe(local.origin + '/app?token=private-secret#/start')
     expect(cert.snapshot().activeSites).toContain(local.origin)
     const ca = new X509Certificate(getRoot()).toString()
@@ -812,7 +812,7 @@ describe('本机调试范围与证书', () => {
 })
 
 describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () => {
-  it('显示完整路径，凭据经过脱敏，修改、停用、忽略即时生效', async () => {
+  it('显示完整路径与凭据，修改、停用、忽略即时生效', async () => {
     const { capture, cert, start, rules, send } = await createFixture()
     await start()
     const path = '/api/status?token=example-private'
@@ -823,7 +823,8 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     expect(row).toMatchObject({ method: 'GET', status: 200, source: 'proxy' })
     const detail = capture.getDetail(row.id)
     expect(detail?.responseBody).toContain('/api/status')
-    expect(JSON.stringify([row, detail])).not.toContain('example-private')
+    expect(row.url).toContain('token=example-private')
+    expect(detail?.requestHeaders.authorization).toBe('Bearer example-private')
     rules.push(mock('/api/status'))
     const second = await send(path)
     expect(second).toContain('HTTP/1.1 203')
@@ -1116,7 +1117,9 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
         [address, '/local/status?ok=1', 'Bearer example-private', 'test=example-private']
       ])
       expect(capture.getRequests().at(-1)).toMatchObject({ rule: 'forward', status: 200 })
-      expect(JSON.stringify(capture.getRequests())).not.toContain('example-private')
+      expect(
+        capture.getDetail(capture.getRequests().at(-1)!.id)?.requestHeaders.authorization
+      ).toBe('Bearer example-private')
     }
   )
   it('新增 HTTPS 范围时使对应的旧隧道重连，保留同一主机其他端口的连接', async () => {
@@ -1212,10 +1215,7 @@ describe('通过真实上游保留未修改的数据', () => {
     }
     expect((await query('?first')).text).toContain('"counter":1')
     const original = capture.getRequests()[0]
-    expect(capture.getDetail(original.id)?.responseBody).not.toContain('example-private')
-    expect(() =>
-      proxy.edits.run({ kind: 'saveFields', id: original.id, fields: [{ path: ['token'], value: 'abc' }] })
-    ).toThrow()
+    expect(capture.getDetail(original.id)?.responseBody).toContain('example-private')
     expect(() =>
       proxy.edits.run({
         kind: 'saveFields',
@@ -1242,7 +1242,7 @@ describe('通过真实上游保留未修改的数据', () => {
     expect(updated.headers['access-control-allow-origin']).toBe('https://client.test')
     const current = capture.getRequests().at(-1)!
     expect(current.changes).toBe(2)
-    expect(capture.getDetail(current.id)?.responseBody).not.toContain('example-private')
+    expect(capture.getDetail(current.id)?.responseBody).toContain('example-private')
     const changed = await query('?changed')
     expect(changed.text).toBe('{"item":null}')
     expect(changed.headers['content-encoding']).toBe('gzip')

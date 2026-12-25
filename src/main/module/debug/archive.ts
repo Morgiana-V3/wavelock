@@ -1,4 +1,4 @@
-/** HAR 1.2 保存脱敏后的文本和已识别的栅格图片。读入前完整校验，历史数据不会发起请求。 */
+/** HAR 1.2 保存文本和已识别的栅格图片。读入前完整校验，历史数据不会发起请求。 */
 import { readPreview } from '../capture/decode'
 import { z } from 'zod'
 import type { Capture } from '@/main/module/capture'

@@ -69,7 +69,24 @@ const fixture = () => {
     detail: async () => ({ requestHeaders: {}, responseHeaders: {}, requestBody: '', responseBody: '' }),
     schedule: () => undefined,
     dispose: () => engine.close(),
-    releaseSystem: () => undefined
+    releaseSystem: () => undefined,
+    overrides: {
+      add: vi.fn(async (input: { text: string; label?: string; ttlMs: number }) => ({
+        id: randomUUID(),
+        label: input.label ?? '临时规则',
+        text: input.text,
+        rules: await preview(input.text),
+        createdAt: 0,
+        expiresAt: input.ttlMs
+      })),
+      remove: vi.fn(async () => 0),
+      list: () => []
+    },
+    managed: {
+      state: () => ({ running: false as const, mocks: 0 }),
+      launch: vi.fn(async () => ({ running: false as const, mocks: 0 })),
+      evalScript: vi.fn(async () => ({ type: 'number', value: '2' }))
+    } as unknown as Workbench['managed']
   }
   const version = { profileId: state.activeId, revision: state.ruleRevision }
   return { workbench, state, text, version }
@@ -87,6 +104,12 @@ describe('WAVELOCK MCP', () => {
       tools.response_save.inputSchema.safeParse({
         id: randomUUID(),
         fields: [{ path: ['token'], value: 'a' }]
+      }).success
+    ).toBe(true)
+    expect(
+      tools.response_save.inputSchema.safeParse({
+        id: randomUUID(),
+        fields: [{ path: ['__proto__'], value: 'a' }]
       }).success
     ).toBe(false)
     for (const name of [
@@ -123,13 +146,19 @@ describe('WAVELOCK MCP', () => {
       })
     ).toBeUndefined()
   })
-  it('不向普通摘要传递请求头值、正文、查询密钥和配对二维码', async () => {
+  it('规则地址保留完整值，普通摘要不传递请求头值、正文和配对二维码', async () => {
     const { workbench, state } = fixture()
     state.rules = await workbench.preview(
       'app.test/a?token=example-secret reqHeaders://(example-secret) resBody://(example-secret)'
     )
     state.mobile = { qr: 'example-secret', origin: 'http://127.0.0.1', isPaired: false }
-    for (const name of ['mobile_status', 'rules', 'status'] as const) {
+    const list = await query(workbench, { name: 'rules', input: {} }) as {
+      items: { patterns: string[]; operations: string[] }[]
+    }
+    expect(list.items[0].patterns).toEqual(['app.test/a?token=example-secret'])
+    expect(list.items[0].operations).toEqual(['reqHeaders', 'resBody'])
+    expect(JSON.stringify(list).match(/example-secret/g)).toHaveLength(1)
+    for (const name of ['mobile_status', 'status'] as const) {
       const output = await query(workbench, { name, input: {} })
       expect(JSON.stringify(output)).not.toContain('example-secret')
     }
@@ -278,6 +307,105 @@ describe('WAVELOCK MCP', () => {
       await agent.restore()
       expect(await agent.control({ kind: 'state' })).toMatchObject({ mode: 'off', remember: false })
       await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      agent.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+  it('托管浏览器工具校验参数边界，脚本执行和清除资料需要确认', () => {
+    expect(tools.page_eval.access).toBe('confirm')
+    expect(tools.browser_profile_clear.access).toBe('confirm')
+    for (const name of [
+      'page_snapshot',
+      'page_console',
+      'page_cookies',
+      'requests_wait',
+      'mock_list'
+    ] as const)
+      expect(tools[name].access).toBe('read')
+    expect(tools.browser_launch.inputSchema.safeParse({ profile: '../evil' }).success).toBe(false)
+    expect(tools.browser_launch.inputSchema.safeParse({ bypass: ['a.test;b'] }).success).toBe(false)
+    expect(tools.browser_launch.inputSchema.safeParse({ bypass: ['*.a.test', '<-loopback>'] }).success).toBe(
+      true
+    )
+    expect(tools.page_click.inputSchema.safeParse({ ref: 'x1' }).success).toBe(false)
+    expect(tools.mock_set.inputSchema.safeParse({ url: '/api', headers: { 'bad name': 'x' } }).success).toBe(
+      false
+    )
+    expect(tools.requests_wait.inputSchema.safeParse({ search: 'a', timeoutMs: 60_000 }).success).toBe(false)
+    expect(tools.requests.inputSchema.safeParse({ source: 'managed' }).success).toBe(true)
+  })
+  it('临时规则、托管浏览器和请求等待直接执行，只读模式下拒绝写入', async () => {
+    const { workbench, state } = fixture()
+    const dir = await mkdtemp(join(tmpdir(), 'wavelock-direct-'))
+    const path = join(dir, 'session.json')
+    const tasks: AgentTask[] = []
+    const agent = createAgent({
+      workbench,
+      path,
+      config: { command: 'node', args: [] },
+      sync: () => undefined,
+      send: (event) => {
+        if (event.type !== 'task') return
+        tasks.push(event)
+        void agent.control({ kind: 'answer', id: event.id, result: 'ok' })
+      }
+    })
+    const call = async (name: string, input: Record<string, unknown> = {}) => {
+      const session = sessionSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+      const socket = createConnection(pipeAddress(session.id))
+      try {
+        const response = readFrame(socket, 5000)
+        socket.write(JSON.stringify({ name, token: session.token, input }) + '\n')
+        return (await response) as { success: boolean; code?: string; data?: Record<string, unknown> }
+      } finally {
+        socket.destroy()
+      }
+    }
+    try {
+      await agent.control({ kind: 'mode', mode: 'read' })
+      expect(await call('rules_override', { text: 'a.test 127.0.0.1:1' })).toMatchObject({
+        code: 'READ_ONLY'
+      })
+      await agent.control({ kind: 'mode', mode: 'write' })
+      const added = await call('rules_override', { text: 'a.test 127.0.0.1:1', ttlMinutes: 2 })
+      expect(added).toMatchObject({ success: true, data: { label: '临时规则', expiresAt: 120_000 } })
+      expect((added.data?.rules as unknown[]).length).toBe(1)
+      expect(tasks).toHaveLength(0)
+      expect(await call('page_eval', { expression: '1+1' })).toMatchObject({
+        success: true,
+        data: { value: '2' }
+      })
+      expect(tasks.at(-1)).toMatchObject({ action: 'confirm', title: '执行页面脚本' })
+      expect(await call('browser_launch', { url: 'https://a.test' })).toMatchObject({ success: true })
+      expect(workbench.managed.launch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          profile: 'default',
+          useProxy: true,
+          channel: 'auto',
+          url: 'https://a.test'
+        })
+      )
+      state.requests = [
+        {
+          id: randomUUID(),
+          source: 'managed',
+          method: 'POST',
+          url: 'https://a.test/api/submit',
+          resource: 'api',
+          startedAt: Date.now(),
+          status: 201,
+          durationMs: 3,
+          sizeBytes: 10
+        }
+      ]
+      expect(await call('requests_wait', { search: '/api/submit', method: 'post' })).toMatchObject({
+        success: true,
+        data: { request: { status: 201 } }
+      })
+      expect(await call('requests_wait', { search: '/none', timeoutMs: 200 })).toMatchObject({
+        code: 'WAIT_TIMEOUT'
+      })
     } finally {
       agent.dispose()
       await rm(dir, { recursive: true, force: true })

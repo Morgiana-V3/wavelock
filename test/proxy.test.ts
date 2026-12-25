@@ -181,7 +181,7 @@ describe('按规则单独使用本机上游代理', () => {
 })
 
 describe('本机 HTTP 代理', () => {
-  it('把域名指向测试服务，保留路径、原始 Host 和请求体，预览遮盖敏感 JSON', async () => {
+  it('把域名指向测试服务，保留路径、原始 Host 和请求体，完整记录请求和响应', async () => {
     const { address } = await upstream()
     const rule = createRule('api.test', { kind: 'host', address })
     const { send, capture } = await createContext([rule])
@@ -214,10 +214,11 @@ describe('本机 HTTP 代理', () => {
     })
     const detail = capture.getDetail(row.id)!
     expect(detail.destination).toContain('Host api.test:8088')
-    expect(detail.requestBody).not.toContain('private-token')
-    expect(detail.responseBody).not.toContain('private-token')
+    expect(detail.requestBody).toContain('private-token')
+    expect(detail.responseBody).toContain('private-token')
     expect(detail.requestBody).toContain('hello')
-    expect(detail.responseHeaders).not.toHaveProperty('set-cookie')
+    expect(detail.responseHeaders['set-cookie']).toBe('hidden=123')
+    expect(detail.requestHeaders.authorization).toBe('secret')
   })
   it('目录替换、精确模拟与停用规则无需重启代理，暂停时仍执行规则', async () => {
     const { address, origin } = await upstream()
@@ -274,7 +275,7 @@ describe('本机 HTTP 代理', () => {
     const result = await send(origin + '/empty?token=hidden')
     expect(result.status).toBe(204)
     expect(capture.getRequests()).toHaveLength(1)
-    expect(capture.getRequests()[0].url).not.toContain('hidden')
+    expect(capture.getRequests().at(-1)!.url).toContain('token=hidden')
   })
   it('流式传递超过预览上限的正文并按上限解压文本', async () => {
     const { origin } = await upstream()
@@ -285,7 +286,7 @@ describe('本机 HTTP 代理', () => {
     const [large, gzip] = capture.getRequests()
     expect(capture.getDetail(large.id)?.responseBody).toContain('预览上限')
     expect(capture.getDetail(gzip.id)?.responseBody).toContain('压缩响应')
-    expect(capture.getDetail(gzip.id)?.responseBody).not.toContain('private-pwd')
+    expect(capture.getDetail(gzip.id)?.responseBody).toContain('private-pwd')
   })
   it('独立窗口在响应头到达后取消转发不会遗留异常', async () => {
     const controller = new AbortController()

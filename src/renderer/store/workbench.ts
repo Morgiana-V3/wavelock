@@ -90,7 +90,8 @@ const run = async (command: Command, onError?: (message: string) => void) => {
         onError(result.message)
         return false
       }
-      if (command.kind === 'startProxy') {
+      // 托管浏览器会顺带启动代理，端口冲突同样交给代理设置处理。
+      if (command.kind === 'startProxy' || (command.kind === 'managed' && result.code === 'PORT_USED')) {
         portError.value = result.message
         isSettingsOpen.value = true
       } else if (command.kind === 'https') {
