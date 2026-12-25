@@ -49,6 +49,7 @@ const fixture = () => {
       },
       activeSites: [],
       manualSites: [],
+      isStandby: false,
       selectedSites: [],
       followsRules: false,
       isEnabled: false,

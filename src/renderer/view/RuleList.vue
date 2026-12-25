@@ -271,6 +271,20 @@
               >
                 {{ summary.target }}
               </span>
+              <span
+                v-if="targets[rule.id]"
+                class="target-status"
+                :class="'is-' + targets[rule.id].state"
+                role="img"
+                :aria-label="targets[rule.id].tip"
+                :data-tip="targets[rule.id].tip"
+                data-rule-preview
+              >
+                <component
+                  :is="targetIcons[targets[rule.id].state]"
+                  :size="13"
+                />
+              </span>
               <div
                 v-if="summary.options.length"
                 data-tips="group-right"
@@ -382,6 +396,9 @@ import {
   ToggleLeft,
   ToggleRight,
   CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
   CircleHelp,
   CodeXml,
   List,
@@ -411,6 +428,7 @@ import { createDraft } from '@/renderer/tool/traffic'
 import { getHttpsSite } from '@/module/https'
 import { useHttps } from '@/renderer/hook/use-https'
 import { useRuleText } from '@/renderer/hook/use-rule-text'
+import { useTargetStatus } from '@/renderer/hook/use-target-status'
 import RuleEditor from './RuleEditor.vue'
 import RuleCheck from './RuleCheck.vue'
 import { Database } from 'lucide-vue-next'
@@ -433,6 +451,8 @@ const modes = [
 ] as const
 type Mode = (typeof modes)[number]['key']
 const mode = ref<Mode>('split')
+const targets = useTargetStatus(computed(() => mode.value !== 'text' && !isDirty.value))
+const targetIcons = { ready: CircleCheck, failed: CircleX, unknown: CircleDashed }
 const onlyEnabled = ref(false)
 const selectedLine = ref<number | null>(null)
 const resources = ref(false)
@@ -875,6 +895,22 @@ defineExpose({ locate, hasDraft, mode, navigate })
     .rule-warning {
       flex-shrink: 0;
       color: var(--danger);
+    }
+    .target-status {
+      display: inline-flex;
+      align-items: center;
+      flex: none;
+      height: 24px;
+      color: var(--subtle);
+      svg {
+        pointer-events: none;
+      }
+      &.is-ready {
+        color: var(--recording);
+      }
+      &.is-failed {
+        color: var(--danger);
+      }
     }
     .arrow {
       color: var(--subtle);

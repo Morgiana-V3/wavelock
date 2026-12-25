@@ -32,6 +32,8 @@ const routeFor = (source: URL, plan: Plan) => {
   // 本机上游的 CONNECT 仍可指向本机 Vite。重试沿用同一上游和目标端口。
   const local = loopback(hostname) && (!via || loopback(via.hostname))
   const localWss = local && url.protocol === 'wss:' && !!url.port
+  // 本地 URL 改写可能叠加 host 或上游规则，需同时核对改写域名与实际连接目标。
+  const localSession = local && loopback(url.hostname) && (!via || localWss)
   const ipPath = rewrite?.type === 'inherit' && isIpPath(rewrite.raw)
   const localMapping = local && ((!mapped && !!endpoint?.port) || (ipPath && !!url.port))
   const autoHttp = plan.autoHttp && (localMapping || localWss)
@@ -39,14 +41,14 @@ const routeFor = (source: URL, plan: Plan) => {
     url,
     hostname,
     port,
+    mappedLoopback: loopback(hostname) && !!(endpoint || mapped),
     via,
     upstream: proxy?.type,
     secure,
     optionalHost: host?.raw.startsWith('xhost://') ?? false,
     optionalProxy: proxy?.raw.startsWith('x') ?? false,
     autoHttp,
-    // 只沿用明确映射的同协议 IP 路径及本机热更新会话，普通跨站 URL 仍隔离。
-    keepSession: url.origin === source.origin || ipPath || (localWss && loopback(url.hostname)),
+    keepSession: url.origin === source.origin || ipPath || localSession,
     tlsValues: plan.actions
       .filter((op) => op.type === 'tlsOptions' || op.type === 'cipher')
       .map((op) => op.value),
@@ -82,6 +84,32 @@ const connectVia = ({ hostname, port, via, upstream }: Route, signal: AbortSigna
     tunnel.end()
   })
 
+const connectTcp = async (host: string, port: number, signal: AbortSignal) => {
+  signal.throwIfAborted()
+  const socket = connect({ host, port, signal })
+  await once(socket, 'connect')
+  return socket
+}
+
+/** 只替换本机映射的 TCP 地址。原地址优先，建立连接后不再尝试另一端。 */
+const connectDirect = async (route: Route, signal: AbortSignal) => {
+  const host = unbracket(route.hostname)
+  try {
+    return await connectTcp(host, route.port, signal)
+  } catch (error) {
+    // localhost 由 Node 按系统解析结果选择地址，字面 IP 才需要补上另一种回环地址。
+    if (!route.mappedLoopback || signal.aborted || (host !== '127.0.0.1' && host !== '::1')) throw error
+    if (
+      !['ECONNREFUSED', 'EADDRNOTAVAIL', 'EAFNOSUPPORT', 'ENETUNREACH', 'EHOSTUNREACH'].includes(
+        getErrorCode(error)
+      )
+    )
+      throw error
+    const alternate = host === '127.0.0.1' ? '::1' : '127.0.0.1'
+    return connectTcp(alternate, route.port, signal)
+  }
+}
+
 const openSocket = async (
   route: Route,
   signal: AbortSignal,
@@ -98,13 +126,13 @@ const openSocket = async (
       ? await openSocks(route.via, host, route.port, signal)
       : route.via
         ? await connectVia(route, signal)
-        : connect({ host, port: route.port, signal })
-  if (!route.via) await once(socket, 'connect')
+        : await connectDirect(route, signal)
   if (signal.aborted) {
     socket.destroy()
     signal.throwIfAborted()
   }
   if (!encrypted) return socket
+  const peer = socket.remoteAddress
   const name = unbracket(route.url.hostname)
   let tls
   try {
@@ -132,8 +160,11 @@ const openSocket = async (
       route.autoHttp &&
       !options &&
       ['ERR_SSL_WRONG_VERSION_NUMBER', 'ERR_SSL_PACKET_LENGTH_TOO_LONG'].includes(getErrorCode(error))
-    )
+    ) {
+      // Vite 使用明文 HTTP / WS 时沿用刚刚连通的地址，避免重试时切到另一服务。
+      if (!route.via && route.mappedLoopback && peer) return connectTcp(peer, route.port, signal)
       return openSocket(route, signal)
+    }
     throw error
   }
 }
@@ -178,7 +209,13 @@ const dial = async (route: Route, signal: AbortSignal, encrypted = false, h2 = f
       return dial({ ...route, via: undefined, optionalProxy: false }, signal, encrypted, h2)
     if (!route.via && route.optionalHost)
       return attempt(
-        { ...route, hostname: route.url.hostname, port: defaultPort(route.url), autoHttp: false },
+        {
+          ...route,
+          hostname: route.url.hostname,
+          port: defaultPort(route.url),
+          autoHttp: false,
+          mappedLoopback: false
+        },
         signal,
         encrypted,
         h2
@@ -202,7 +239,13 @@ const absoluteProxy = (route: Route, headers: OutgoingHttpHeaders) =>
 const prepareHttp = async (route: Route, options: Options) => {
   const via = route.via
   if (!via || !route.optionalProxy || !absoluteProxy(route, options.headers)) return
-  const endpoint = { ...route, via: undefined, hostname: via.hostname, port: via.port ?? 80 }
+  const endpoint = {
+    ...route,
+    via: undefined,
+    hostname: via.hostname,
+    port: via.port ?? 80,
+    mappedLoopback: false
+  }
   try {
     return await attempt(endpoint, options.signal)
   } catch (error) {

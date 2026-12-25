@@ -5,16 +5,18 @@ import { menu } from '@/renderer/tool/menu'
 const getAnchor = (target: EventTarget | null) =>
   target instanceof Element ? target.closest<HTMLElement>('[data-tip]') : null
 
-/** 根据实际大小翻转箭头，避免遮挡当前控件或贴着窗口边缘。 */
-const position = (tip: HTMLElement, anchor: HTMLElement) => {
+type Pointer = { x: number; y: number }
+/** 按整行的空间选择上下方向，避免指针在行内微动时气泡反复翻转。 */
+const position = (tip: HTMLElement, anchor: HTMLElement, pointer?: Pointer) => {
   // 紧邻的配置图标共用右侧空位，小窗口回退到上下方时也不拦截其他行。
   const group = anchor.closest('[data-tips="group-right"]')
   const target = (group ?? anchor).getBoundingClientRect()
   tip.style.pointerEvents = group || anchor.hasAttribute('data-rule-preview') ? 'none' : ''
   const margin = 12
-  const gap = 8
+  const gap = pointer ? 16 : 8
   const { width, height } = tip.getBoundingClientRect()
   const right =
+    !pointer &&
     Boolean(group || anchor.closest('[data-tips="right"]')) &&
     target.right + gap + width + margin <= innerWidth
   tip.classList.toggle('is-right', right)
@@ -27,10 +29,12 @@ const position = (tip: HTMLElement, anchor: HTMLElement) => {
     tip.style.setProperty('--pointer', Math.round(center - top) + 'px')
     return
   }
-  const center = target.left + target.width / 2
+  const center = pointer?.x ?? target.left + target.width / 2
   const left = Math.max(margin, Math.min(center - width / 2, innerWidth - margin - width))
-  const below = target.top < height + gap + margin
-  const top = below ? target.bottom + gap : target.top - height - gap
+  const above = target.top - gap - margin
+  const below = above < height && innerHeight - target.bottom - gap - margin > above
+  const y = below ? (pointer?.y ?? target.bottom) + gap : (pointer?.y ?? target.top) - height - gap
+  const top = Math.max(margin, Math.min(y, innerHeight - height - margin))
 
   tip.classList.toggle('is-below', below)
   tip.style.left = Math.round(left) + 'px'
@@ -49,12 +53,18 @@ const useTooltip = () => {
   bubble.append(description)
   let anchor: HTMLElement | null = null
   let timer: number | undefined
+  let pointer: Pointer | undefined
+  let frame = 0
 
   const close = () => {
     window.clearTimeout(timer)
+    cancelAnimationFrame(frame)
+    frame = 0
+    pointer = undefined
     if (!anchor) return
     anchor = null
     observer.disconnect()
+    changes.disconnect()
     bubble.remove()
   }
 
@@ -62,19 +72,36 @@ const useTooltip = () => {
     if (!anchor?.offsetWidth || !anchor.dataset.tip) return close()
     description.textContent = anchor.dataset.tip
     bubble.classList.toggle('is-rule', anchor.hasAttribute('data-rule-preview'))
-    position(bubble, anchor)
+    position(bubble, anchor, pointer)
   }
 
   const observer = new ResizeObserver(update)
-  const open = (next: HTMLElement) => {
+  const changes = new MutationObserver(update)
+  const open = (next: HTMLElement, at?: Pointer) => {
     if (!next.offsetWidth || !next.dataset.tip) return close()
     close()
     anchor = next
+    pointer = at
     const container = next.closest('dialog[open]') ?? document.body
     container.append(bubble)
     bubble.showPopover()
     update()
     observer.observe(next)
+    changes.observe(next, { attributes: true, attributeFilter: ['data-tip'] })
+  }
+
+  // 等待气泡出现时也记录最新位置。键盘聚焦仍以控件为锚点。
+  const handleMove = (event: MouseEvent) => {
+    if (!pointer) return
+    // 动态替换图标时，原节点可能收不到 mouseout。
+    if (anchor && !isInside(event.target)) return close()
+    pointer.x = event.clientX
+    pointer.y = event.clientY
+    if (!anchor || frame) return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      if (anchor && pointer) position(bubble, anchor, pointer)
+    })
   }
 
   const isInside = (target: EventTarget | null) =>
@@ -86,13 +113,18 @@ const useTooltip = () => {
     const next = getAnchor(event.target)
     if (!next?.dataset.tip || next === getAnchor(event.relatedTarget)) return
     close()
-    timer = window.setTimeout(() => open(next), 260)
+    if (next.hasAttribute('data-rule-preview')) pointer = { x: event.clientX, y: event.clientY }
+    timer = window.setTimeout(() => open(next, pointer), 260)
   }
 
   const handleOut = (event: MouseEvent) => {
     if (isInside(event.relatedTarget)) return
     const previous = getAnchor(event.target)
-    if (previous && previous === getAnchor(event.relatedTarget)) return
+    const next = getAnchor(event.relatedTarget)
+    if (previous && previous === next) return
+    if (anchor && pointer && next?.hasAttribute('data-rule-preview') && !menu.value) {
+      return open(next, { x: event.clientX, y: event.clientY })
+    }
     if (previous || isInside(event.target)) close()
   }
 
@@ -118,6 +150,7 @@ const useTooltip = () => {
     const options = { capture: true, signal: events.signal }
     document.addEventListener('contextmenu', close, options)
     document.addEventListener('mouseover', handleOver, options)
+    document.addEventListener('mousemove', handleMove, options)
     document.addEventListener('mouseout', handleOut, options)
     document.addEventListener('focusin', handleFocus, options)
     document.addEventListener('focusout', close, options)

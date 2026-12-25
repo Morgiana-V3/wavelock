@@ -537,6 +537,86 @@ describe('本机调试范围与证书', () => {
       restored.dispose()
     }
   })
+  it('恢复 HTTPS 只沿用手动来源，跟随规则时重新计算当前范围，显式关闭会清除偏好', async () => {
+    const { cert, options, prepare, setTrust, rules, platform } = await createFixture()
+    await prepare()
+    setTrust(true)
+    rules.push({ ...mock('/a'), site: 'https://first.example' })
+    await cert.run({
+      kind: 'enableHttps',
+      fingerprint: cert.snapshot().certificate!.fingerprint,
+      remember: true,
+      clientTrust: false,
+      sites: [checkSite],
+      followRules: true
+    })
+    cert.dispose()
+    expect(await readFile(platform.path + '.https', 'utf8')).not.toContain(checkSite)
+    rules[0].site = 'https://second.example'
+    const next = await createCertificateService(options)
+    onTestFinished(() => next.dispose())
+    expect(next.restoreOnLaunch).toBe(true)
+    await next.resume()
+    expect(next.snapshot().activeSites).toEqual([checkSite, 'https://second.example'])
+    await next.suspend()
+    expect(next.snapshot()).toMatchObject({ isStandby: true, isEnabled: false, activeSites: [] })
+    next.dispose()
+    const stopped = await createCertificateService(options)
+    onTestFinished(() => stopped.dispose())
+    expect(stopped.restoreOnLaunch).toBe(false)
+    expect(stopped.snapshot()).toMatchObject({
+      isStandby: true,
+      manualSites: [checkSite],
+      followsRules: true
+    })
+    await stopped.run({ kind: 'disableHttps' })
+    expect(stopped.snapshot().isStandby).toBe(false)
+    await expect(readFile(platform.path + '.https')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('恢复 HTTPS 前复查信任，失去信任后停止自动恢复', async () => {
+    const { cert, options, prepare, setTrust } = await createFixture()
+    await prepare()
+    setTrust(true)
+    await cert.run({
+      kind: 'enableHttps',
+      fingerprint: cert.snapshot().certificate!.fingerprint,
+      remember: true,
+      clientTrust: false,
+      sites: [checkSite]
+    })
+    cert.dispose()
+    setTrust(false)
+    const next = await createCertificateService(options)
+    onTestFinished(() => next.dispose())
+    await expect(next.resume()).rejects.toMatchObject({ code: 'NOT_TRUSTED' })
+    expect(next.snapshot()).toMatchObject({ isStandby: false, isEnabled: false })
+    const final = await createCertificateService(options)
+    expect(final.restoreOnLaunch).toBe(false)
+    final.dispose()
+  })
+
+  it('单独信任客户端和 Agent 单次授权不保存为启动偏好', async () => {
+    const { cert, options, prepare, setTrust, enable } = await createFixture()
+    await prepare()
+    await cert.run({
+      kind: 'enableHttps',
+      fingerprint: cert.snapshot().certificate!.fingerprint,
+      remember: true,
+      clientTrust: true,
+      sites: [checkSite]
+    })
+    setTrust(true)
+    await enable(false)
+    await cert.suspend()
+    expect(cert.snapshot().isStandby).toBe(false)
+    cert.dispose()
+    const next = await createCertificateService(options)
+    expect(next.restoreOnLaunch).toBe(false)
+    expect(next.snapshot().isStandby).toBe(false)
+    next.dispose()
+  })
+
   it('导出仅包含公有根证书，随配置重启不自动开启，清理前检查信任', async () => {
     const { cert, options, platform, prepare, enable, getRoot, setTrust } = await createFixture()
     await prepare()
@@ -766,53 +846,74 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     expect(await send('https://else.test/hello')).toContain('HTTP/1.1 421')
     expect(capture.getRequests()).toHaveLength(0)
   })
-  it('同域 HTTPS 与 WSS 连接本机 HTTP 项目，保留 Host 和热更新协议，排除路径不记录', async () => {
-    const { start, rules, send, capture, open } = await createFixture()
-    const received: unknown[] = []
-    const local = createServer((req, res) => {
-      received.push([req.headers.host, req.url, req.headers.authorization, req.headers.cookie])
-      res.end('local')
-    })
-    local.on('upgrade', (req, socket) => {
-      received.push([req.headers.host, req.url, req.headers['sec-websocket-protocol']])
-      socket.on('error', () => socket.destroy())
-      socket.write(
-        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n'
+  it.each([
+    { target: '127.0.0.1', bind: '127.0.0.1', explicitWss: false },
+    { target: '127.0.0.1', bind: '::1', explicitWss: true },
+    { target: '[::1]', bind: '127.0.0.1', explicitWss: true }
+  ])(
+    '同域 HTTPS 与 WSS 保留 Host 和热更新协议，排除路径不记录（规则 $target，监听 $bind）',
+    async ({ target, bind, explicitWss }) => {
+      const { start, rules, send, capture, open } = await createFixture()
+      const received: unknown[] = []
+      const local = createServer((req, res) => {
+        received.push([req.headers.host, req.url, req.headers.authorization, req.headers.cookie])
+        res.end('local')
+      })
+      local.on('upgrade', (req, socket) => {
+        received.push([req.headers.host, req.url, req.headers['sec-websocket-protocol']])
+        socket.on('error', () => socket.destroy())
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n'
+        )
+        socket.pipe(socket)
+      })
+      local.listen(0, bind)
+      await once(local, 'listening')
+      onTestFinished(() => {
+        local.close()
+      })
+      const address = local.address()
+      if (!address || typeof address === 'string') throw new Error('测试服务未启动')
+      const addressText = target + ':' + address.port
+      rules.push({
+        ...mock('/*'),
+        method: '*',
+        action: { kind: 'host', address: addressText, localHttp: true, exclude: '/shared/' }
+      })
+      if (explicitWss) {
+        rules.push({
+          ...mock('/*'),
+          site: 'wss://' + checkHost,
+          method: '*',
+          action: { kind: 'native', text: 'wss://' + addressText + ' enable://proxyHost' }
+        })
+      }
+      await start()
+      expect(await send('/shared/asset.js')).toContain('HTTPS 调试已连接')
+      expect(capture.getRequests()).toHaveLength(0)
+      expect(await send('/dev/?hot=1')).toContain('local')
+      expect(received[0]).toEqual([
+        checkHost,
+        '/dev/?hot=1',
+        'Bearer example-private',
+        'test=example-private'
+      ])
+      const client = await open()
+      const handshake = once(client, 'data')
+      client.write(
+        'GET /hmr?token=demo HTTP/1.1\r\nHost: ' +
+          checkHost +
+          '\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n'
       )
-      socket.pipe(socket)
-    })
-    local.listen(0, '127.0.0.1')
-    await once(local, 'listening')
-    onTestFinished(() => {
-      local.close()
-    })
-    const address = local.address()
-    if (!address || typeof address === 'string') throw new Error('测试服务未启动')
-    rules.push({
-      ...mock('/*'),
-      method: '*',
-      action: { kind: 'host', address: '127.0.0.1:' + address.port, localHttp: true, exclude: '/shared/' }
-    })
-    await start()
-    expect(await send('/shared/asset.js')).toContain('HTTPS 调试已连接')
-    expect(capture.getRequests()).toHaveLength(0)
-    expect(await send('/dev/?hot=1')).toContain('local')
-    expect(received[0]).toEqual([checkHost, '/dev/?hot=1', 'Bearer example-private', 'test=example-private'])
-    const client = await open()
-    const handshake = once(client, 'data')
-    client.write(
-      'GET /hmr HTTP/1.1\r\nHost: ' +
-        checkHost +
-        '\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: vite-hmr\r\n\r\n'
-    )
-    expect((await handshake)[0].toString()).toContain('101 Switching Protocols')
-    expect(received[1]).toEqual([checkHost, '/hmr', 'vite-hmr'])
-    const echo = once(client, 'data')
-    client.write('ping')
-    expect((await echo)[0].toString()).toBe('ping')
-    client.destroy()
-    expect(capture.getRequests().map((r) => r.status)).toEqual([200, 101])
-  })
+      expect((await handshake)[0].toString()).toContain('101 Switching Protocols')
+      expect(received[1]).toEqual([explicitWss ? addressText : checkHost, '/hmr?token=demo', 'vite-hmr'])
+      const echo = once(client, 'data')
+      client.write('ping')
+      expect((await echo)[0].toString()).toBe('ping')
+      client.destroy()
+      expect(capture.getRequests().map((r) => r.status)).toEqual([200, 101])
+    }
+  )
   it('证书插件检查域名，TLS 参数从选定目录加载并保留验证', async () => {
     const {
       platform: { vault }
@@ -990,30 +1091,34 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     expect(await send('/asset.js?a=2')).toContain('证书校验失败')
     expect(seen.filter((item) => Array.isArray(item) && item[0] === checkHost)).toHaveLength(1)
   })
-  it('转到自己的本地服务，处理路径和查询值，映射请求不携带登录信息', async () => {
-    const site = 'https://api.dev.test:8443'
-    const { start, rules, send, capture } = await createFixture([checkSite, site])
-    const target = await server.listen('127.0.0.1', (req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' }).end(
-        JSON.stringify({
-          url: req.url,
-          cookie: req.headers.cookie,
-          auth: req.headers.authorization
-        })
-      )
-    })
-    onTestFinished(() => target.close())
-    rules.push({
-      ...mock('/api/*'),
-      site,
-      action: { kind: 'forward', origin: target.origin + '/local/', replacePrefix: true }
-    })
-    await start()
-    expect(await send('/api/status')).toContain('HTTPS 调试已连接')
-    const result = await send('/api/status?ok=1', 'api.dev.test:8443', 'api.dev.test', 8443)
-    expect(result).toContain('{"url":"/local/status?ok=1"}')
-    expect(capture.getRequests().at(-1)).toMatchObject({ rule: 'forward', status: 200 })
-  })
+  it.each(['localhost', '127.0.0.1'])(
+    'HTTPS 改写到本机 HTTP 服务 %s 时保留登录字段及改写后的路径',
+    async (host) => {
+      const site = 'https://api.dev.test:8443'
+      const { start, rules, send, capture } = await createFixture([checkSite, site])
+      const received: unknown[] = []
+      const target = await server.listen('127.0.0.1', (req, res) => {
+        received.push([req.headers.host, req.url, req.headers.authorization, req.headers.cookie])
+        res.end('ok')
+      })
+      onTestFinished(() => target.close())
+      const address = host + ':' + new URL(target.origin).port
+      rules.push({
+        ...mock('/api/*'),
+        site,
+        action: { kind: 'forward', origin: 'http://' + address + '/local/', replacePrefix: true }
+      })
+      await start()
+      expect(await send('/api/status')).toContain('HTTPS 调试已连接')
+      const result = await send('/api/status?ok=1', 'api.dev.test:8443', 'api.dev.test', 8443)
+      expect(result).toContain('HTTP/1.1 200')
+      expect(received).toEqual([
+        [address, '/local/status?ok=1', 'Bearer example-private', 'test=example-private']
+      ])
+      expect(capture.getRequests().at(-1)).toMatchObject({ rule: 'forward', status: 200 })
+      expect(JSON.stringify(capture.getRequests())).not.toContain('example-private')
+    }
+  )
   it('新增 HTTPS 范围时使对应的旧隧道重连，保留同一主机其他端口的连接', async () => {
     const selected = await server.listen('127.0.0.1', (_req, res) => res.end('selected'))
     const other = await server.listen('127.0.0.1', (_req, res) => res.end('unaffected'))

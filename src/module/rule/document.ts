@@ -5,6 +5,10 @@ import { parseEndpoint } from './address'
 export type RuleLine = { line: number; rule: Rule }
 export const demoHost = 'demo.wavelock.test'
 
+/** 列表展示与目标状态必须对应同一项操作。 */
+export const primaryOperator = (items: string[]) =>
+  items.find((item) => !/^(?:enable|disable|ignore|skip|filter):\/\//i.test(item)) ?? items[0] ?? ''
+
 const isLocalService = (address: string) => {
   const endpoint = parseEndpoint(address)
   return !!endpoint?.port && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)

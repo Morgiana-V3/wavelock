@@ -13,7 +13,11 @@ import type { Traffic, TrafficDetail, DetailSide } from '@/type/traffic'
 const commandSchema = z.union([
   z.object({ kind: z.enum(['export', 'exportProfile']), destination: destinationSchema }),
   z.object({ kind: z.literal('systemProxy'), enabled: z.boolean() }),
-  z.object({ kind: z.literal('startProxy'), isAutomatic: z.boolean().optional() }),
+  z.object({
+    kind: z.literal('startProxy'),
+    isAutomatic: z.boolean().optional(),
+    resumeHttps: z.boolean().optional()
+  }),
   z.object({ kind: z.literal('start'), url: z.string().max(limit.urlChars) }),
   z.object({
     kind: z.enum([

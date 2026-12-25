@@ -1,4 +1,4 @@
-/** 管理本机根证书和本次调试所需的站点证书。程序启动时始终关闭 HTTPS 调试，启动后只向代理传递本轮所选证书。 */
+/** 管理本机根证书、HTTPS 开关和调试范围。恢复前重新验证根证书和当前规则。 */
 import { randomUUID, X509Certificate } from 'node:crypto'
 import { readFile, unlink, lstat, rename } from 'node:fs/promises'
 import { file } from '@/main/lib/file'
@@ -7,6 +7,7 @@ import { privacy } from '@/main/module/capture'
 import { getLocalProject, localSite, httpsLimit } from '@/module/https'
 import type { Destination } from '@/module/export'
 import type { HttpsCommand, HttpsState, CertificateInfo } from '@/module/https'
+import { createPreference, type Selection } from './preference'
 import {
   createRoot,
   addSites,
@@ -46,8 +47,6 @@ type Options = {
   notify: (message: string) => void
 }
 
-type Selection = Extract<HttpsCommand, { kind: 'enableHttps' }>
-
 const createCertificateService = async ({ platform, activate, onChange, notify, getRuleSites }: Options) => {
   let selection: Selection | undefined
   let bundle: Bundle | undefined
@@ -66,6 +65,8 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
   let latestCheck = 0
   const controller = new AbortController()
   const { path, vault } = platform
+  const preference = createPreference(path, vault)
+  let restoreOnLaunch = false
 
   const snapshot = (): HttpsState => ({
     certificate: info,
@@ -77,6 +78,8 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     preview,
     startedAt,
     isEnabled: Boolean(active),
+    isStandby: !active && Boolean(selection),
+    standbyProject: !active && selection?.project ? getLocalProject(selection.project)?.origin : undefined,
     warning,
     connections
   })
@@ -101,11 +104,11 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     bundle = value
     warning = ''
   }
-  const disable = () => {
+  const disable = (standby = false) => {
     clearTimeout(timer)
     active?.close()
     active = undefined
-    selection = undefined
+    if (!standby) selection = undefined
     selectedSites = []
     leafExpiry = 0
     activeSites = []
@@ -136,12 +139,38 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     if (metadata.size > 512 * 1024) throw new Error('证书文件过大')
     const data = schema.parse(await file.readJson(path))
     setBundle(data)
-    void check()
   } catch (error) {
     if (getErrorCode(error) !== 'ENOENT') {
       isDamaged = true
       warning = '本机证书材料无法解密或校验。已保留原文件，请检查 Windows 用户和本机配置。'
     }
+  }
+
+  const remember = async (running: boolean) => {
+    if (!selection) return
+    try {
+      await preference.save(selection, running)
+    } catch {
+      notify('无法保存 HTTPS 开关，请检查本机数据目录。')
+    }
+  }
+  const forget = async () => {
+    disable()
+    await preference.clear().catch(() => notify('HTTPS 已关闭，但无法清除上次的启动设置。'))
+  }
+  const loadPreference = async (summary: CertificateInfo) => {
+    try {
+      const saved = await preference.read(summary.fingerprint)
+      if (!saved || summary.expiresAt <= Date.now()) return
+      selection = saved.selection
+      restoreOnLaunch = saved.running
+    } catch {
+      notify('无法读取 HTTPS 偏好，请重新打开「允许 HTTPS」。')
+    }
+  }
+  if (bundle) {
+    await loadPreference(ensureCertificate().summary)
+    if (!restoreOnLaunch) void check()
   }
 
   /** 先比对当前证书，再由 Windows 决定是否接受变更。只有复查通过才继续。 */
@@ -154,7 +183,10 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     if (active) throw problem('HTTPS_RUNNING', '请先关闭「允许 HTTPS」再管理信任。')
     if (trusted && Date.now() >= summary.expiresAt) throw problem('CERT_EXPIRED', '证书已过期，请重新生成。')
     const previous = await check()
-    if (previous === trusted) return
+    if (previous === trusted) {
+      if (!trusted) await forget()
+      return
+    }
     if (previous === null)
       throw problem('STORE_UNAVAILABLE', '无法核对当前用户证书库。请检查权限或手动处理。')
     controller.signal.throwIfAborted()
@@ -168,7 +200,10 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
       if (trusted) throw problem('TRUST_DECLINED', '安装已取消或未获 Windows 许可。可重试或手动安装。')
       throw problem('UNTRUST_FAILED', '未能确认已移除信任，请在 Windows 中核对证书。')
     }
-    if (!trusted) notify('已移除此证书在当前 Windows 用户下的信任。')
+    if (!trusted) {
+      await forget()
+      notify('已移除此证书在当前 Windows 用户下的信任。')
+    }
   }
 
   /** 每天检查到期时间。在会话持续运行时替换 TLS 上下文，已有连接和临时修改保持生效。 */
@@ -309,6 +344,31 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     }
   }
 
+  const suspend = async () => {
+    const temporary = selection?.remember && !selection.clientTrust ? undefined : selection
+    disable(true)
+    if (temporary) {
+      // Agent 的「允许本次」在停止时结束，不能把临时范围带到下次启动。
+      try {
+        selection = (await preference.read(temporary.fingerprint))?.selection
+      } catch {
+        selection = undefined
+        notify('无法读取原先的 HTTPS 范围，请重新打开「允许 HTTPS」。')
+      }
+    }
+    await remember(false)
+  }
+  const resume = async () => {
+    if (!selection || active) return
+    try {
+      await enable(selection)
+      await remember(true)
+    } catch (error) {
+      await forget()
+      throw error
+    }
+  }
+
   /** 只有主动开启跟随时才使用规则来源。切换环境后不能继续解密上一个环境的站点。 */
   const syncRules = async () => {
     if (!active || !selection?.followRules) return
@@ -317,7 +377,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     try {
       await enable(selection)
     } catch (error) {
-      disable()
+      await forget()
       console.warn('HTTPS 规则同步失败', getErrorCode(error))
       notify(
         next.length > httpsLimit.sites
@@ -343,6 +403,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
       throw problem('ROOT_CURRENT', '当前根证书可直接复用。')
     if ((await check()) !== false) throw problem('STILL_TRUSTED', '更换前，请先移除旧证书的信任。')
     const root = await createRoot(vault)
+    await forget()
     const keepSites = summary.isLegacy && Date.now() < summary.expiresAt
     await saveBundle(keepSites ? addSites(root, vault, summary.sites) : root)
     await check()
@@ -350,7 +411,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
 
   const remove = async (fingerprint: string) => {
     const { root } = ensureCertificate(fingerprint)
-    disable()
+    await forget()
     const status = await check()
     if (status !== false) throw problem('STILL_TRUSTED', '请先在「管理证书」中移除信任，然后重新检测。')
     const publicPath = platform.publicPath(root)
@@ -400,9 +461,10 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
         await check()
         return
       case 'enableHttps':
-        return enable(command)
+        await enable(command)
+        return remember(true)
       case 'disableHttps':
-        return disable()
+        return forget()
       case 'removeCertificate':
         return remove(command.fingerprint)
     }
@@ -416,6 +478,9 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     run,
     snapshot,
     syncRules,
+    restoreOnLaunch,
+    suspend,
+    resume,
     disable,
     dispose,
     getProjectUrl: () => projectUrl?.href

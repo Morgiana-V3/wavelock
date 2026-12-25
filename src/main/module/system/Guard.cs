@@ -172,6 +172,20 @@ namespace Wavelock {
     internal static class Program {
         static int Main(string[] args) {
             try {
+                // 只读取本机监听表，不连接开发服务，也不触碰系统代理设置。
+                if (args.Length == 1 && args[0] == "listeners") {
+                    var network = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties();
+                    foreach (var endpoint in network.GetActiveTcpListeners()) {
+                        var address = endpoint.Address;
+                        if (address.Equals(System.Net.IPAddress.Loopback) || address.Equals(System.Net.IPAddress.Any))
+                            Console.WriteLine("4:" + endpoint.Port);
+                        if (address.Equals(System.Net.IPAddress.IPv6Any))
+                            Console.WriteLine("dual:" + endpoint.Port);
+                        if (address.Equals(System.Net.IPAddress.IPv6Loopback))
+                            Console.WriteLine("6:" + endpoint.Port);
+                    }
+                    return 0;
+                }
                 var api = new WinInet();
                 if (args.Length == 1 && args[0] == "inspect") {
                     var state = api.Read();

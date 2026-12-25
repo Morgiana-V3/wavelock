@@ -38,6 +38,8 @@ const httpsCommand = z.discriminatedUnion('kind', [
       kind: z.literal('enableHttps'),
       fingerprint: z.string().min(1),
       clientTrust: z.boolean(),
+      /** 仅桌面开关主动保存，Agent 的单次授权不写入偏好。 */
+      remember: z.boolean().optional(),
       project: z
         .string()
         .max(limit.urlChars)
@@ -63,6 +65,8 @@ type HttpsState = {
   preview: { origin: string; target: string; url: string } | null
   startedAt: number | null
   isEnabled: boolean
+  isStandby: boolean
+  standbyProject?: string
   warning: string
   connections: number
 }

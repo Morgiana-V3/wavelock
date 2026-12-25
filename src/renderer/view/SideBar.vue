@@ -209,7 +209,7 @@ const { toggle, isAllowed, isStandby, openSites } = useHttps()
 const httpsTip = computed(() => {
   const https = state.value?.https
   if (isStandby.value) return '允许 HTTPS · 启动代理后恢复'
-  if (!https?.isEnabled) return '允许 HTTPS · 默认跟随已启用规则的具体域名，首次开启会引导安装根证书'
+  if (!https?.isEnabled) return '允许 HTTPS · 首次开启安装根证书，之后记住开关和调试范围'
   return (
     (https.followsRules ? '跟随代理规则' : '仅手动指定') + ' · 已选 ' + https.activeSites.length + ' 个站点'
   )

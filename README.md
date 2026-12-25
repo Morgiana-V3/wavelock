@@ -27,6 +27,8 @@ npm run dev
 3. 打开 **允许 HTTPS**。首次按提示为当前 Windows 用户安装调试根证书。在 **HTTPS 范围** 确认已纳入 `app.dev.test:443`。默认范围跟随当前环境中启用的具体域名。
 4. 在原浏览器刷新网页。到 **网络请求** 选中第一条文档请求，核对命中的规则、响应状态和正文。
 
+工作台会记住「允许 HTTPS」和手动站点。运行中退出，下次打开会复查 Windows 证书信任，恢复本机代理和 HTTPS。先停止代理再退出，下次仍保持停止，点击「启动代理」会恢复 HTTPS。手动关掉「允许 HTTPS」会清除自动恢复设置。系统代理、手机共享和 Agent 的单次授权不会随应用启动。
+
 **检查网址** 可以在发请求前预览匹配结果。域名映射会保留原 Host。本机开发服务只提供 HTTP 时，在规则表单中保留 **允许回退到 HTTP / WS**。
 
 ### 选择接入方式
@@ -96,7 +98,9 @@ $api.dev.test/user statusCode://200 resType://json resBody://({"id":1}) includeF
 
 需要在建连失败时尝试原线路，可以使用 `xhost`、`xproxy`、`xhttps-proxy` 或 `xsocks`。普通规则不会自动绕过失败的代理。证书校验失败、上游明确拒绝 CONNECT 或已收到业务响应时不会重试。
 
-裸 IP 映射保留原域名的 Host 与 TLS 校验名称。`app.dev.test/shared 192.0.2.17/shared` 会继承请求协议，将 Host 和证书校验目标改为 IP，并保留后续路径与查询串。原站请求、这种 IP 路径映射和本机 WSS 热更新会传递 Cookie 与 Authorization，请只映射到可信服务。上游 CONNECT 握手不携带这些字段，普通跨站 URL 改写仍会移除它们。
+裸 IP 映射保留原域名的 Host 与 TLS 校验名称。`app.dev.test/shared 192.0.2.17/shared` 会继承请求协议，将 Host 和证书校验目标改为 IP，并保留后续路径与查询串。
+
+原站请求、上述 IP 路径映射、本机 WSS 热更新和直连本机的 URL 改写会传递 `Authorization` 与 `Cookie`。例如 `app.dev.test/api http://localhost:36012/local` 会将登录字段发给本地服务。请只映射到可信服务。本机直连要求改写域名和实际连接地址均为 `localhost`、`127.0.0.1` 或 `[::1]`，且不经过上游代理。普通外部跨站 URL 改写和上游 CONNECT 握手不携带这些字段。
 
 `enable://proxyHost` 允许主机映射和上游代理一起生效，上游地址需单独配置。`* proxy://127.0.0.1:12639 lineProps://proxyHostOnly` 只代理命中主机映射的请求。要让本机开发服务直连，可在这行追加 `excludeFilter://host=<local>`。普通 `excludeFilter://127.0.0.1` 检查网址中的主机，无法排除由域名映射到本机的服务。
 

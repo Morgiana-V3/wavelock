@@ -139,6 +139,7 @@ const openProxy = async (
     }
   }
   const stopHttps = () => {
+    if (!inspection && !local) return
     stopLan()
     identitiesNow = []
     eventsNow = undefined
@@ -195,16 +196,19 @@ const openProxy = async (
     }
   }
   const close = () => {
-    engine.pages.clear()
-    if (!options.engine) engine.close()
+    if (isClosed) return
     isClosed = true
+    // 先停监听及扩展同步，避免撤销 HTTPS 时再次通知浏览器下载即将失效的 PAC。
+    server.close()
     sync.close()
     stopHttps()
-    server.close()
     for (const socket of sockets) {
       socket.destroy()
     }
     sockets.clear()
+    tunnels.clear()
+    engine.pages.clear()
+    if (!options.engine) engine.close()
   }
   return {
     port: context.port,

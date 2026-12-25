@@ -1,5 +1,6 @@
 /** 规则编辑器的操作说明、示例地址和效果预览。 */
 import { getPattern, kinds, type NativeRow, type Rule } from '@/module/rule'
+import { primaryOperator } from '@/module/rule/document'
 
 const examples = {
   host: {
@@ -143,8 +144,7 @@ const targetLabel = ({ action }: Rule, primary: string) => {
 const summarizeRule = (rule: Rule) => {
   const { row, action, method } = rule
   const operators = row?.operators ?? []
-  const primary =
-    operators.find((item) => !/^(?:enable|disable|ignore|skip|filter):\/\//i.test(item)) ?? operators[0] ?? ''
+  const primary = primaryOperator(operators)
   const proxy: string[] = []
   const filters =
     row?.filters.filter((item) => method === '*' || item !== 'includeFilter://m:' + method) ?? []

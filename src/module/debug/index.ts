@@ -26,6 +26,7 @@ const payload = z.object({
   body: text
 })
 const debugInput = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('targets') }),
   z.object({ kind: z.literal('state') }),
   z.object({
     kind: z.literal('frames'),
@@ -98,7 +99,9 @@ type PageState = {
   entries: { at: number; level: string; text: string }[]
   nodes: { depth: number; tag: string; box: string; css: string }[]
 }
+export type TargetStatus = { state: 'ready' | 'failed' | 'unknown'; tip: string }
 type DebugResult = {
+  targets?: Record<string, TargetStatus>
   pages?: PageState[]
   output?: string
   original?: boolean

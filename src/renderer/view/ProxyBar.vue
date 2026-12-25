@@ -104,7 +104,7 @@
           :size="11"
           fill="currentColor"
         />
-        停止代理
+        {{ isStopping ? '正在停止…' : '停止代理' }}
       </button>
       <button
         v-else
@@ -139,7 +139,7 @@ import { copy } from '@/renderer/tool/copy'
 import ProfileDialog from './ProfileDialog.vue'
 
 const { state, rules, run, isBusy, isSettingsOpen, exportKind } = workbench
-const { startProxy, stopProxy } = useHttps()
+const { startProxy, stopProxy, isStopping } = useHttps()
 const address = computed(() => '127.0.0.1:' + state.value?.proxy.port)
 const connectionLabel = computed(() => {
   if (state.value?.proxy.system) return '系统代理已开'

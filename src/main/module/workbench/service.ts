@@ -16,6 +16,7 @@ import { openDemo } from '@/main/module/demo'
 import { getAddresses, openMobile } from '@/main/module/mobile'
 import { createCertificateService, type CertificatePlatform } from '@/main/module/certificate'
 import { createSystemProxy, type SystemPlatform } from '@/main/module/system'
+import { checkTargets } from '@/main/module/system/targets'
 import { openProxy } from '@/main/module/proxy'
 import { createRuleService } from '@/main/module/rule'
 import { isLoopback, parseAddress } from '@/tool/address'
@@ -119,6 +120,15 @@ const createWorkbench = async (options: Options) => {
   let directory: string | undefined
   const debug = async (command: DebugCommand & { path?: string }): Promise<DebugResult> => {
     switch (command.kind) {
+      case 'targets':
+        return {
+          targets: await checkTargets(
+            options.system.executable,
+            settings.getRules(),
+            capture.getRequests(),
+            proxy?.port ?? settings.port
+          )
+        }
       case 'plugin':
         if (command.remove) settings.engine.unload(command.remove)
         else if (command.path) await settings.engine.loadPlugin(command.path)
@@ -300,7 +310,7 @@ const createWorkbench = async (options: Options) => {
   }
 
   /** 启动成功后才记住自动分配的端口，失败时保留已有设置。 */
-  const startProxy = async (isAutomatic = false) => {
+  const startProxy = async (isAutomatic = false, resumeHttps = true) => {
     if (proxy) return
     const service = await openProxy({
       getSystemPac: system.getPac,
@@ -327,6 +337,26 @@ const createWorkbench = async (options: Options) => {
     }
     if (isDisposed) return service.close()
     proxy = service
+    if (resumeHttps && certificate.snapshot().isStandby) {
+      try {
+        await certificate.resume()
+        service.refresh()
+      } catch (error) {
+        service.close()
+        proxy = undefined
+        throw error
+      }
+    }
+  }
+
+  // 只恢复退出时仍在运行的本机调试。系统代理、手机共享和单次授权均不自动开启。
+  if (certificate.restoreOnLaunch) {
+    try {
+      await startProxy()
+    } catch (error) {
+      const reason = error instanceof Error && 'isPublic' in error ? error.message : '请检查代理设置。'
+      notify('未能恢复 HTTPS。' + reason)
+    }
   }
 
   /** 导出的环境不含请求记录和最近使用地址。 */
@@ -358,7 +388,7 @@ const createWorkbench = async (options: Options) => {
         if (!proxy) throw problem('NO_PROXY', '请先启动本机代理。')
         return system.enable(proxy.port)
       case 'startProxy':
-        return startProxy(command.isAutomatic)
+        return startProxy(command.isAutomatic, command.resumeHttps)
       case 'saveFields':
       case 'removeFields':
         if (!proxy) throw problem('NO_PROXY', '请先启动本机代理。')
@@ -369,11 +399,11 @@ const createWorkbench = async (options: Options) => {
         proxy?.refresh()
         return
       case 'stopProxy':
-        await system.disable()
-        breaks.clear()
-        certificate.disable()
+        if (system.needsRestore) await system.disable()
         proxy?.close()
         proxy = undefined
+        breaks.clear()
+        await certificate.suspend()
         if (!active && capture.isPaused) capture.toggle()
         return
       case 'show':
@@ -466,9 +496,9 @@ const createWorkbench = async (options: Options) => {
     breaks.clear()
     settings.close()
     system.dispose()
-    certificate.dispose()
     proxy?.close()
     proxy = undefined
+    certificate.dispose()
     stop()
     capture.clear()
   }

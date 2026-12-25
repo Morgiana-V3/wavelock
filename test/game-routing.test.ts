@@ -73,6 +73,84 @@ it('普通过滤器检查来源，host=<local> 检查映射目标，排除后继
   engine.close()
 })
 
+it('本机 URL 改写只在目标和实际直连地址均为回环时沿用会话', () => {
+  const engine = createEngine()
+  onTestFinished(() => engine.close())
+  const url = 'https://app.test/api/user'
+  const route = (target: string) => {
+    const plan = engine.match({ url, text: 'app.test/api ' + target, method: 'POST' })
+    const result = routeFor(new URL(url), plan)
+    expect(result.url.origin).not.toBe(new URL(url).origin)
+    return result
+  }
+  expect(route('http://localhost:36012').keepSession).toBe(true)
+  expect(route('http://127.0.0.1:36012/new').keepSession).toBe(true)
+  expect(route('https://[::1]:36012/new').keepSession).toBe(true)
+  expect(route('http://localhost.other.test:36012/new').keepSession).toBe(false)
+  expect(route('http://localhost:36012/new\nlocalhost host://192.0.2.17')).toMatchObject({
+    hostname: '192.0.2.17',
+    keepSession: false
+  })
+  expect(route('http://other.test:36012/new\nother.test host://127.0.0.1')).toMatchObject({
+    hostname: '127.0.0.1',
+    keepSession: false
+  })
+  expect(route('http://localhost:36012/new\nlocalhost proxy://127.0.0.1:12639')).toMatchObject({
+    via: { port: 12639 },
+    keepSession: false
+  })
+})
+
+it('回环映射只在建连失败时换地址，双栈同端口优先原地址，POST 不重复提交', async () => {
+  const engine = createEngine()
+  onTestFinished(() => engine.close())
+  const received: unknown[] = []
+  const serve = (family: string) =>
+    createServer(async (req, res) => {
+      let data = ''
+      for await (const chunk of req) data += chunk
+      received.push([family, req.headers.host, req.url, data])
+      res.writeHead(family === 'v4' ? 503 : 200).end()
+    })
+  const v6 = serve('v6')
+  v6.listen(0, '::1')
+  await once(v6, 'listening')
+  onTestFinished(() => {
+    v6.close()
+  })
+  const address = v6.address()
+  if (!address || typeof address === 'string') throw new Error('缺少测试端口')
+  const port = address.port
+  const send = async (host: string) => {
+    const url = new URL('https://app.test/api/edit?x=1')
+    const text = 'app.test/api http://' + host + ':' + port + '/local'
+    const response = await engine.send(url, {
+      plan: engine.match({ url: url.href, text, method: 'POST' }),
+      method: 'POST',
+      headers: {},
+      body: Buffer.from('demo'),
+      signal: AbortSignal.timeout(4000)
+    })
+    response.resume()
+    await once(response, 'end')
+    return response.statusCode
+  }
+  expect(await send('127.0.0.1')).toBe(200)
+  const v4 = serve('v4')
+  v4.listen(port, '127.0.0.1')
+  await once(v4, 'listening')
+  onTestFinished(() => {
+    v4.close()
+  })
+  expect(await send('127.0.0.1')).toBe(503)
+  expect(await send('[::1]')).toBe(200)
+  expect(received).toEqual([
+    ['v6', '127.0.0.1:' + port, '/local/edit?x=1', 'demo'],
+    ['v4', '127.0.0.1:' + port, '/local/edit?x=1', 'demo'],
+    ['v6', '[::1]:' + port, '/local/edit?x=1', 'demo']
+  ])
+})
+
 it('公共路径、固定 IP 登录、上游隧道和 Vite 热更新与参考代理的真实报文一致', async () => {
   const sites = ['https://app.test', 'https://auth.test', 'https://127.0.0.1']
   const vault = { seal: (data: string) => Buffer.from(data), open: (data: Buffer) => data.toString() }
@@ -141,6 +219,7 @@ it('公共路径、固定 IP 登录、上游隧道和 Vite 热更新与参考代
   })
   const viaPort = await listen(via)
   const rules = [
+    'app.test/api http://localhost:' + appPort + '/local',
     'app.test/comm-htdocs 127.0.0.1:' + assetPort + '/comm-htdocs',
     'app.test 127.0.0.1:' + appPort + ' enable://proxyHost',
     'wss://app.test wss://127.0.0.1:' + appPort + ' enable://proxyHost',
@@ -194,7 +273,7 @@ it('公共路径、固定 IP 登录、上游隧道和 Vite 热更新与参考代
             : { connection: 'close' })
         }
         const req = request({
-          method: host === 'auth.test' ? 'POST' : 'GET',
+          method: host === 'auth.test' || path.startsWith('/api/') ? 'POST' : 'GET',
           hostname: host,
           path,
           headers,
@@ -218,6 +297,7 @@ it('公共路径、固定 IP 登录、上游隧道和 Vite 热更新与参考代
         client.destroy()
       }
     }
+    expect((await send('app.test', '/api/session?id=1')).statusCode).toBe(200)
     expect((await send('app.test', '/comm-htdocs/a.js?v=2')).statusCode).toBe(200)
     const redirect = await send('auth.test', '/login')
     expect(redirect.statusCode).toBe(302)
@@ -233,6 +313,7 @@ it('公共路径、固定 IP 登录、上游隧道和 Vite 热更新与参考代
   }
   const fields = ['session=demo', 'Bearer demo', 'ok']
   const expected = [
+    ['POST', 'localhost:' + appPort, '/local/session?id=1', ...fields],
     ['GET', '127.0.0.1:' + assetPort, '/comm-htdocs/a.js?v=2', ...fields],
     'auth.test',
     ['POST', 'auth.test', '/login', ...fields],

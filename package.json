@@ -1,7 +1,7 @@
 {
   "name": "wavelock",
   "productName": "WAVELOCK",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "WAVELOCK · 开发站点 HTTPS 调试与可视化代理规则工作台",
   "main": "out/main/index.js",

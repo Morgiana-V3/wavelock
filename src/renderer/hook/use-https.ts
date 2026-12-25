@@ -9,7 +9,8 @@ const stage = ref('')
 const scopeDraft = ref('')
 const followRules = ref(true)
 const lastFollow = ref(true)
-const isStandby = ref(false)
+const isStandby = computed(() => Boolean(state.value?.https.isStandby))
+const isStopping = ref(false)
 const isAllowed = computed(() => Boolean(state.value?.https.isEnabled || isStandby.value))
 const ruleSites = computed(() => getRuleSites(rules.value))
 const scope = computed(() => {
@@ -44,10 +45,11 @@ const show = (next: 'root' | 'sites') => {
 /** 工作台重载时按主进程已确认的范围恢复，避免丢掉正在运行的项目。 */
 const currentScope = () => {
   const https = state.value?.https
-  if (!https?.isEnabled) return lastScope.value
+  if (!https?.isEnabled && !https?.isStandby) return lastScope.value
   return https.manualSites
     .map((site) => {
       if (site === localSite && https.preview) return https.preview.target
+      if (site === localSite && https.standbyProject) return https.standbyProject
       return site
     })
     .join('\n')
@@ -55,7 +57,7 @@ const currentScope = () => {
 const restore = () => {
   scopeDraft.value = currentScope()
   const https = state.value?.https
-  followRules.value = https?.isEnabled ? https.followsRules : lastFollow.value
+  followRules.value = https?.isEnabled || https?.isStandby ? https.followsRules : lastFollow.value
 }
 const resetErrors = () => {
   httpsError.value = ''
@@ -90,7 +92,7 @@ const activate = async () => {
   const isRunning = current.proxy.isRunning
   stage.value = '正在启动代理…'
   if (!isRunning) {
-    const started = await run({ kind: 'startProxy' }, (message) => {
+    const started = await run({ kind: 'startProxy', resumeHttps: false }, (message) => {
       portError.value = message
     })
     if (!started) {
@@ -103,6 +105,7 @@ const activate = async () => {
   stage.value = local ? '正在连接本地服务…' : '正在开启 HTTPS…'
   const confirmed = await runHttps({
     kind: 'enableHttps',
+    remember: true,
     fingerprint: certificate.fingerprint,
     clientTrust: hasClientTrust.value && !certificate.isTrusted,
     sites: manualSites,
@@ -119,7 +122,6 @@ const activate = async () => {
 
   lastScope.value = manualSites.map((site) => (site === localSite && local ? local.href : site)).join('\n')
   lastFollow.value = followRules.value
-  isStandby.value = false
   close()
 }
 
@@ -188,12 +190,8 @@ const useClient = async () => {
 const toggle = async () => {
   if (!state.value || isBusy.value) return
   resetErrors()
-  if (isStandby.value) {
-    isStandby.value = false
-    return
-  }
   restore()
-  if (state.value.https.isEnabled) {
+  if (isAllowed.value) {
     lastScope.value = scopeDraft.value
     lastFollow.value = followRules.value
     await runHttps({ kind: 'disableHttps' })
@@ -202,27 +200,23 @@ const toggle = async () => {
   await applyScope()
 }
 const stopProxy = async () => {
-  const previous = state.value?.https
-  if (previous?.isEnabled) {
-    lastScope.value = currentScope()
-    lastFollow.value = previous.followsRules
+  if (isStopping.value || isBusy.value) return
+  isStopping.value = true
+  try {
+    await run({ kind: 'stopProxy' })
+  } finally {
+    isStopping.value = false
   }
-  if (await run({ kind: 'stopProxy' })) isStandby.value = Boolean(previous?.isEnabled)
 }
 const startProxy = async (isAutomatic = false) => {
   if (!(await run({ kind: 'startProxy', isAutomatic }))) return false
   isSettingsOpen.value = false
-  if (isStandby.value) {
-    isStandby.value = false
-    restore()
-    await applyScope()
-  }
   return true
 }
 const retry = async () => {
   if (isBusy.value) return
   if (
-    !(await run({ kind: 'startProxy', isAutomatic: true }, (message) => {
+    !(await run({ kind: 'startProxy', isAutomatic: true, resumeHttps: !retryHttps.value }, (message) => {
       portError.value = message
     }))
   )
@@ -232,14 +226,12 @@ const retry = async () => {
 const clearRoot = () => {
   lastScope.value = ''
   lastFollow.value = true
-  isStandby.value = false
   clientFingerprint.value = ''
   retryHttps.value = false
 }
 
 /** 外部操作完成后，以主进程已经生效的范围为准，避免复用上次草稿。 */
 const syncAccess = () => {
-  isStandby.value = false
   retryHttps.value = false
   const https = state.value?.https
   if (!https?.certificate) return clearRoot()
@@ -269,6 +261,7 @@ const useHttps = () => ({
   ruleSites,
   isAllowed,
   isStandby,
+  isStopping,
   startProxy,
   stopProxy,
   applyScope,
