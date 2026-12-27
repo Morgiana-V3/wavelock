@@ -90,7 +90,9 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
     }
     check()
     if (isDirect(call)) {
-      if (access === 'confirm') {
+      // 同一台手机在本次接入期间只确认一次。
+      const isGranted = call.name === 'phone_connect' && workbench.phone.isGranted(call.input.serial)
+      if (access === 'confirm' && !isGranted) {
         await ask({ action: 'confirm', title, detail: directDetail(call) }, signal)
         check()
       }
@@ -116,7 +118,8 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
         match,
         pending: pending?.map(({ body, ...rest }) => rest),
         phoneActive: !!lan,
-        isPaired: lan?.isPaired
+        isPaired: lan?.isPaired,
+        addresses: workbench.snapshot().addresses
       }
     }
     if (access === 'read' && call.name !== 'rules_text') {
@@ -160,7 +163,7 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
             : call.name === 'replay'
               ? before.requests.find((r) => r.id === call.input.id)?.url
               : call.name === 'phone_proxy'
-                ? (call.input.address ?? '停止共享')
+                ? (call.input.address ?? '停止 Wi-Fi 代理')
                 : call.name === 'har_import'
                   ? '导入历史记录，可能淘汰较早请求。'
                   : JSON.stringify(call.input).slice(0, 300)
@@ -193,8 +196,7 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
         {
           action: confirm ? 'confirm' : 'guard',
           title,
-          detail: confirm ? confirmText(call, before, command) : undefined,
-          allowMobile: call.name === 'mobile_stop'
+          detail: confirm ? confirmText(call, before, command) : undefined
         },
         signal
       )
@@ -210,9 +212,6 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
         if (command && generation === active) {
           const action = call.name
           if (
-            action === 'browser_open' ||
-            action === 'mobile_start' ||
-            action === 'mobile_stop' ||
             action === 'https_set' ||
             action === 'proxy_start' ||
             action === 'proxy_stop' ||
@@ -237,6 +236,7 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
     if (changed) {
       generation++
       for (const finish of pending.values()) finish()
+      workbench.phone.revoke()
       close?.()
       close = undefined
       state.mode = 'off'
@@ -310,6 +310,7 @@ const createAgent = ({ workbench, path, config, send, sync }: Options) => {
     generation++
     state.mode = 'off'
     for (const finish of pending.values()) finish()
+    workbench.phone.revoke()
     close?.()
   }
   return { control, dispose, restore }

@@ -1,7 +1,7 @@
 /** 普通表单保留浏览器的撤销栈。只有用户选中粘贴后才尝试读取剪贴板。 */
 import { ClipboardPaste, Copy, Redo2, Scissors, TextSelect, Undo2 } from 'lucide-vue-next'
 import { toast } from '@/renderer/component/Toast'
-import { openMenu, copyItem, selectedText } from './menu'
+import { openMenu, copyItem } from './menu'
 
 const pasteText = async (insert: (value: string) => void) => {
   try {
@@ -16,8 +16,10 @@ const inputMenu = (event: MouseEvent) => {
   if (event.defaultPrevented) return
   const target = event.target
   if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
-    const text = selectedText(event)
-    if (text) openMenu(event, '选中文本', [copyItem('复制选中内容', text, 'Ctrl+C')])
+    // 界面文字不能框选，代码、响应和日志在这里整段复制。
+    const block = target instanceof Element && target.closest<HTMLElement>('pre, code, [data-copy]')
+    const text = block && (block.dataset.copy ?? block.textContent)
+    if (text) openMenu(event, '内容', [copyItem('复制内容', text)])
     return
   }
   if (

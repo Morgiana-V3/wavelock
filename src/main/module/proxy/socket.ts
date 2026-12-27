@@ -6,7 +6,7 @@ import { socketPipes } from '../engine/stream-hook'
 import { observeFrames } from '@/main/module/capture/frames'
 import { createFlow, type Flow } from './ws-flow'
 import { getErrorCode } from '@/main/lib/result'
-import { relay } from '@/main/module/relay'
+import { filterHeaders } from '@/main/module/relay'
 import { parseEndpoint } from '@/module/rule'
 import { begin, resolveRequest, isLoop, parseRequest, type Context } from './context'
 
@@ -158,7 +158,7 @@ const forwardUpgrade = async (
     if (ready || client.destroyed) return server.destroy()
     ready = true
     server.setTimeout(0)
-    const fields = relay.filterHeaders(response.headers, isMapped ? 'mappedResponse' : 'pass')
+    const fields = filterHeaders(response.headers, isMapped ? 'mappedResponse' : 'pass')
     client.write(renderHeaders(fields), 'latin1')
     context.capture.finish(id, { status: 101 })
     if (id) {

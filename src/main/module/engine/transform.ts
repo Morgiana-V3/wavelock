@@ -137,9 +137,7 @@ const transform = async (
     if (text.length > limit.downloadBytes) throw new RangeError('改写结果过大')
   }
   if (tag) {
-    const index = mime.includes('html')
-      ? (/<head\b[^>]*>/i.exec(text) ?? /<!doctype[^>]*>/i.exec(text))
-      : /^(?:#![^\n]*\n)?\s*(['"])use strict\1\s*;/.exec(text)
+    const index = /^(?:#![^\n]*\n)?\s*(['"])use strict\1\s*;/.exec(text)
     const offset = index ? index.index + index[0].length : 0
     text = text.slice(0, offset) + tag + text.slice(offset)
   }

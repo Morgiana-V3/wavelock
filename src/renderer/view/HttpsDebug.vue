@@ -76,7 +76,7 @@ const title = computed(() => {
   if (portError.value && isRetrying.value) return '代理端口不可用'
   if (panel.value === 'sites') return 'HTTPS 范围'
   if (state.value?.https.isDamaged) return '管理证书'
-  return state.value?.https.certificate ? '管理证书' : '安装调试根证书'
+  return state.value?.https.certificate ? '管理证书' : '安装根证书'
 })
 watch(
   httpsError,

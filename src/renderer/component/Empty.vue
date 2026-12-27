@@ -27,7 +27,8 @@ defineProps<{ label: string; isFiltered?: boolean; isSmall?: boolean }>()
   place-items: center;
   flex: 1;
   min-height: 96px;
-  color: #c8c8cb;
+  color: var(--subtle);
+  opacity: 0.65;
   user-select: none;
 
   &.is-small {

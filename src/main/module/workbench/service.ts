@@ -4,24 +4,33 @@ import { overlaps } from '../engine/save'
 import { archive, restore } from '../debug/archive'
 import { replay, compose } from '../debug/compose'
 import type { DebugCommand, DebugResult } from '@/module/debug'
-/** 协调本机代理、独立窗口与临时手机共享的生命周期。 */
+/** 协调本机代理、调试浏览器与手机接入的生命周期。 */
 import type { DetailSide } from '@/type/traffic'
 import { limit } from '@/config/limit'
 import type { ExportFile } from '@/main/lib/export'
 import type { Destination } from '@/module/export'
 import { problem, getErrorCode } from '@/main/lib/result'
-import { address, createCapture } from '@/main/module/capture'
-import { openBrowser } from '@/main/module/browser'
-import { openDemo } from '@/main/module/demo'
-import { getAddresses, openMobile } from '@/main/module/mobile'
+import { createCapture } from '@/main/module/capture'
+import {
+  createPhoneAgent,
+  createPhonePorts,
+  createUsbInspector,
+  createUsbAuto,
+  createUsbMobile,
+  getAddresses,
+  readWindowsProxy,
+  type UsbInspectEvent
+} from '@/main/module/mobile'
+import type { BrowserWindow } from 'electron'
 import { createCertificateService, type CertificatePlatform } from '@/main/module/certificate'
 import { createSystemProxy, type SystemPlatform } from '@/main/module/system'
 import { checkTargets } from '@/main/module/system/targets'
-import { openProxy } from '@/main/module/proxy'
+import { createPac, openProxy, pickUpstream } from '@/main/module/proxy'
 import { createRuleService } from '@/main/module/rule'
 import { createManagedBrowser } from '@/main/module/managed'
+import { createTraces } from '@/main/module/trace'
+import type { TraceCommand } from '@/module/trace'
 import { join } from 'node:path'
-import { isLoopback, parseAddress } from '@/tool/address'
 import { getRuleSites } from '@/module/https'
 import type { Command, Snapshot, Update } from '@/module/workbench'
 
@@ -37,16 +46,16 @@ type Options = {
   openProject: (url: string) => Promise<void>
   openExtension: () => Promise<void>
   exportFile: ExportFile
+  /** 返回要新建的文件夹路径 */
+  pickFolder: (destination: Destination) => Promise<string>
+  openFolder: (path: string) => Promise<void>
+  getMainWindow?: () => BrowserWindow | undefined
+  onRegisterWindow?: (win: BrowserWindow) => () => void
+  onRequestMainTab?: () => void
+  onUsbEvent?: (event: UsbInspectEvent) => void
 }
 
-type Session = {
-  url: URL
-  demo?: Awaited<ReturnType<typeof openDemo>>
-  browser?: Awaited<ReturnType<typeof openBrowser>>
-  mobile?: Awaited<ReturnType<typeof openMobile>>
-}
-
-/** 创建桌面工作台，一个时刻至多有一个活动目标。 */
+/** 创建桌面工作台。 */
 const createWorkbench = async (options: Options) => {
   const settings = await createRuleService(
     options.settingsPath,
@@ -55,7 +64,6 @@ const createWorkbench = async (options: Options) => {
     options.firstPath
   )
   let proxy: Awaited<ReturnType<typeof openProxy>> | undefined
-  let active: Session | undefined
   let notice = ''
   let timer: ReturnType<typeof setTimeout> | undefined
   let isDisposed = false
@@ -65,26 +73,39 @@ const createWorkbench = async (options: Options) => {
   let lastEdits: Snapshot['responseEdits'] | undefined
   let lastRules: Snapshot['rules'] | undefined
 
+  let browserPacManual: import('@/main/module/proxy').ManualRoute | undefined
+  let browserPacRevision = 1
+
   const summarizeManaged = () => {
     const state = external.state()
     return state.running
-      ? { profile: state.profile, pages: state.pages.length, proxyPort: state.proxyPort, mocks: state.mocks }
+      ? {
+          profile: state.profile,
+          engine: state.engine,
+          channel: state.channel,
+          docked: state.docked,
+          pages: state.pages.length,
+          activePage: state.activePage,
+          tabs: state.pages.map((p) => ({
+            id: p.id,
+            url: p.url,
+            title: p.title,
+            active: p.active,
+            canGoBack: p.canGoBack,
+            canGoForward: p.canGoForward,
+            isLoading: p.isLoading,
+            isDevToolsOpen: p.isDevToolsOpen
+          })),
+          proxyPort: state.proxyPort,
+          upstreamProxy: state.upstreamProxy,
+          mocks: state.mocks
+        }
       : null
   }
 
   /** 生成轻量快照，正文通过独立接口查询。 */
   const snapshot = (): Snapshot => ({
     isMaximized: options.getMaximized(),
-    recent: settings.recent,
-    target: active
-      ? {
-          url: address(active.url),
-          isDemo: Boolean(active.demo),
-          isLocal: isLoopback(active.url),
-          hasWindow: Boolean(active.browser),
-          isDevToolsOpen: active.browser?.devTools.isOpen() ?? false
-        }
-      : null,
     https: certificate.snapshot(),
     responseEdits: proxy?.edits.snapshot() ?? emptyEdits,
     profiles: settings.profiles,
@@ -95,7 +116,8 @@ const createWorkbench = async (options: Options) => {
       port: proxy?.port ?? settings.port,
       isRunning: Boolean(proxy),
       extension: proxy?.getExtension() ?? null,
-      isRecordingAll: settings.isRecordingAll
+      isRecordingAll: settings.isRecordingAll,
+      isWatchingPages: settings.isWatchingPages
     },
     ruleRevision: settings.ruleRevision,
     ruleText: settings.ruleText,
@@ -108,10 +130,11 @@ const createWorkbench = async (options: Options) => {
       count: rules.length
     })),
     requests: capture.getRequests(),
+    trace: traces.state,
     managed: external.running ? summarizeManaged() : null,
     isPaused: capture.isPaused,
     addresses,
-    mobile: active?.mobile?.snapshot() ?? null,
+    usb: usb.active,
     notice: notice || settings.warning
   })
 
@@ -132,11 +155,61 @@ const createWorkbench = async (options: Options) => {
   }
 
   const capture = createCapture(schedule)
+  const traces = createTraces({
+    directory: join(options.system.directory, 'recordings'),
+    capture,
+    onChange: schedule,
+    onNotice: (text) => notify(text)
+  })
   const breaks = createBreaks(schedule)
+  const usb = createUsbMobile({
+    onChange: schedule,
+    getSystemManual: () => system.manual,
+    getProxyPort: () => proxy?.port ?? settings.port,
+    openEntry: async () => proxy?.openPhone()
+  })
+  const usbAuto = await createUsbAuto({
+    path: join(options.system.directory, 'usb-phones.json'),
+    usb,
+    getProxyPort: () => proxy?.port,
+    onNotice: (text) => notify(text)
+  })
+  const usbInspector = createUsbInspector({
+    getAdb: usb.requireAdb,
+    capture,
+    traces,
+    onEvent: (event) => options.onUsbEvent?.(event)
+  })
+  const phonePorts = createPhonePorts({
+    runAdb: usb.runAdb,
+    isUsed: (serial, port) =>
+      usb.active?.serial === serial &&
+      [usb.active.phoneProxyPort, ...usb.active.forwardedPorts].includes(port)
+  })
+  const phone = createPhoneAgent({
+    ports: phonePorts,
+    getStatus: usb.status,
+    inspector: usbInspector,
+    directory: join(options.system.directory, 'phone-screenshots')
+  })
   const external = createManagedBrowser({
     capture,
+    traces,
     directory: join(options.system.directory, 'managed-browser'),
-    onChange: schedule
+    onChange: schedule,
+    getMainWindow: options.getMainWindow,
+    onRegisterWindow: options.onRegisterWindow,
+    onRequestMainTab: options.onRequestMainTab,
+    getPacInfo: async (proxyPort) => {
+      const manual = system.manual ?? (await readWindowsProxy(proxyPort))
+      browserPacManual = manual
+      if (!manual) return { pacUrl: undefined, upstreamProxy: null }
+      browserPacRevision++
+      return {
+        pacUrl: 'http://127.0.0.1:' + proxyPort + '/browser.pac?v=' + browserPacRevision,
+        upstreamProxy: manual.server
+      }
+    }
   })
   type ManagedLaunch = Omit<Parameters<typeof external.launch>[0], 'proxyPort'> & { useProxy: boolean }
   /** 托管浏览器默认使用当前代理规则，代理未运行时按已保存端口自动启动；直连模式只做页面调试。 */
@@ -172,6 +245,11 @@ const createWorkbench = async (options: Options) => {
         break
       case 'pages':
         return { pages: settings.engine.pages.inspect(command.id, command.highlight, command.clear) }
+      case 'console':
+        return { console: settings.engine.pages.read(command.after) }
+      case 'consoleClear':
+        settings.engine.pages.clearLogs()
+        return {}
       case 'directory': {
         const path = command.clear ? undefined : command.path
         const other = command.output ? directory : settings.engine.output?.root
@@ -218,10 +296,113 @@ const createWorkbench = async (options: Options) => {
         return archive(capture, command.ids)
       case 'import':
         return restore(capture, command.data)
+      case 'state': {
+        // 切换 Wi-Fi 后网卡会变，查看状态时顺带更新。
+        const next = getAddresses()
+        if (JSON.stringify(next) !== JSON.stringify(addresses)) {
+          addresses = next
+          schedule()
+        }
+        break
+      }
       case 'lan':
         if (!proxy) throw problem('NO_PROXY', '请先启动本机代理。')
         await proxy.startLan(command.address, certificate.publicRoot)
         break
+      case 'usbStatus':
+        return { usb: await usb.status() }
+      case 'usbAdb':
+        return { usb: await usb.setAdbPath(command.clear ? undefined : command.path) }
+      case 'usbConnect': {
+        if (!proxy) await startProxy()
+        if (!proxy) throw problem('NO_PROXY', '无法启动本机代理，请检查代理端口设置。')
+        if (command.syncSystemProxy && !system.state) {
+          await system.enable(proxy.port)
+        }
+        const result = await usb.connect({
+          serial: command.serial,
+          proxyPort: proxy.port,
+          extraPorts: command.extraPorts,
+          syncPcProxy: command.syncPcProxy
+        })
+        await usbAuto.remember({
+          serial: command.serial,
+          syncPcProxy: command.syncPcProxy !== false,
+          extraPorts: command.extraPorts ?? []
+        })
+        return { usb: result }
+      }
+      case 'usbDisconnect':
+        // 用户主动断开后不再自动接入，下次手动开启时重新记住。
+        if (usb.active) await usbAuto.forget(usb.active.serial)
+        return { usb: await usb.disconnect() }
+      case 'usbCert': {
+        if (!certificate.snapshot().certificate) {
+          await certificate.run({ kind: 'createRoot' })
+        }
+        const pushed = await usb.pushCertificate(command.serial, certificate.publicRoot())
+        return { usb: await usb.status(), usbMessage: pushed.message }
+      }
+      case 'usbTargets': {
+        const targets = await usbInspector.listTargets(command.serial)
+        return {
+          usbTargets: targets.map(({ id, socket, browser, title, url }) => ({
+            id,
+            socket,
+            browser,
+            title,
+            url
+          }))
+        }
+      }
+      case 'usbAttach': {
+        const res = await usbInspector.attachPage({
+          serial: command.serial,
+          socket: command.socket,
+          targetId: command.targetId,
+          captureNetwork: command.captureNetwork
+        })
+        return { usbInspect: res.state, usbLogs: res.logs }
+      }
+      case 'usbScreen': {
+        const res = await usbInspector.startScreenMirror(command.serial)
+        return { usbInspect: res.state, usbLogs: res.logs }
+      }
+      case 'usbDetach':
+        await usbInspector.detach()
+        return { usbInspect: usbInspector.state }
+      case 'usbNavigate':
+        await usbInspector.navigate(command.serial, command.url)
+        return { usbInspect: usbInspector.state }
+      case 'usbReload':
+        await usbInspector.reload()
+        return { usbInspect: usbInspector.state }
+      case 'usbProps':
+        return command.getter
+          ? { usbValue: await usbInspector.readGetter(command.id, command.getter) }
+          : { usbProps: await usbInspector.readProps(command.id, command.range) }
+      case 'usbEval': {
+        const res = await usbInspector.evalCode(command.expression)
+        return { usbEvalValue: res?.value, usbEvalError: res?.error }
+      }
+      case 'usbInput':
+        await usbInspector.sendInput({
+          serial: command.serial,
+          kind: command.inputKind,
+          x: command.x,
+          y: command.y,
+          deltaX: command.deltaX,
+          deltaY: command.deltaY
+        })
+        return {}
+      case 'usbConsoleClear':
+        usbInspector.clearConsole()
+        return {}
+      case 'usbCaptureNet':
+        await usbInspector.setCaptureNetwork(command.enabled)
+        return { usbInspect: usbInspector.state }
+      case 'usbInspectState':
+        return { usbInspect: usbInspector.state, usbLogs: usbInspector.logs }
     }
     return {
       ...breaks.state(),
@@ -261,91 +442,17 @@ const createWorkbench = async (options: Options) => {
     }
   })
 
-  const stop = () => {
-    const previous = active
-    active = undefined
-    previous?.mobile?.close()
-    previous?.browser?.close()
-    previous?.demo?.close()
-    capture.clear(true)
-    if (!proxy && capture.isPaused) capture.toggle()
-    notify('')
-  }
-
-  const show = async (target: Session) => {
-    if (target.browser) return target.browser.show()
-    const browser = await openBrowser({
-      url: target.url,
-      isDemo: Boolean(target.demo),
-      capture,
-      engine: settings.engine,
-      getRules: settings.getEffectiveRules,
-      getDirectory: () => directory,
-      onError: (message) => {
-        if (active === target) {
-          notify(message)
-        }
-      },
-      onToolsChange: schedule,
-      onClose: () => {
-        target.browser = undefined
-        schedule()
-      }
-    })
-    if (active !== target) return browser.close()
-    target.browser = browser
-  }
-
-  const start = async (input?: string) => {
-    if (active) throw problem('ALREADY_STARTED', '请先结束当前独立窗口的调试。')
-    const demo = input === undefined ? await openDemo() : undefined
-    const url = parseAddress(demo?.origin ?? input ?? '')
-    if (!url || isDisposed) {
-      demo?.close()
-      throw problem('INVALID_ADDRESS', '请填写 HTTP 或 HTTPS 网址，例如 http://localhost:5173。')
-    }
-    const target = { url, demo }
-    active = target
-    addresses = getAddresses()
-    try {
-      await show(target)
-    } catch (error) {
-      stop()
-      console.error('调试窗口创建失败', getErrorCode(error))
-      throw problem('OPEN_FAILED', '无法建立调试窗口，请重试。')
-    }
-    if (!demo) {
-      await settings.remember(url.origin).catch((error) => {
-        console.warn('保存最近站点失败', getErrorCode(error))
-        notify('未能保存最近站点，调试仍可继续。')
-      })
-    }
-  }
-
-  const connect = async (target: Session, address: string) => {
-    addresses = getAddresses()
-    if (!addresses.some((item) => item.ip === address))
-      throw problem('INVALID_INTERFACE', '网卡不可用，请检查 Wi-Fi 或有线网络。')
-    if (target.mobile) throw problem('SHARING', '请先关闭当前共享。')
-    const mobile = await openMobile({
-      url: target.url,
-      address,
-      isDemo: Boolean(target.demo),
-      capture,
-      engine: settings.engine,
-      getRules: settings.getEffectiveRules,
-      getDirectory: () => directory,
-      onChange: schedule
-    })
-    if (active !== target) return mobile.close()
-    target.mobile = mobile
-  }
-
   /** 启动成功后才记住自动分配的端口，失败时保留已有设置。 */
   const startProxy = async (isAutomatic = false, resumeHttps = true) => {
     if (proxy) return
     const service = await openProxy({
       getSystemPac: system.getPac,
+      getBrowserPac: (path) => {
+        if (!/^\/browser\.pac(?:\?v=\d{1,20})?$/.test(path)) return undefined
+        const https = certificate.snapshot()
+        const sites = https.isEnabled ? https.activeSites : []
+        return createPac(service.port, settings.getEffectiveRules(), sites, browserPacManual)
+      },
       breaks,
       getDirectory: () => directory,
       onExtensionChange: schedule,
@@ -353,7 +460,9 @@ const createWorkbench = async (options: Options) => {
       capture,
       engine: settings.engine,
       getRules: settings.getEffectiveRules,
-      isRecordingAll: () => settings.isRecordingAll
+      isRecordingAll: () => settings.isRecordingAll,
+      // USB 手机的全部流量都经过这里，未命中规则的请求仍走电脑原来的上游代理。
+      pickUpstream: (hostname) => (usb.active ? pickUpstream(usb.upstream, hostname) : undefined)
     })
     try {
       if (isAutomatic) {
@@ -379,9 +488,10 @@ const createWorkbench = async (options: Options) => {
         throw error
       }
     }
+    usbAuto.start()
   }
 
-  // 只恢复退出时仍在运行的本机调试。系统代理、手机共享和单次授权均不自动开启。
+  // 只恢复退出时仍在运行的本机调试。系统代理、Wi-Fi 代理和单次授权均不自动开启。
   if (certificate.restoreOnLaunch) {
     try {
       await startProxy()
@@ -391,7 +501,7 @@ const createWorkbench = async (options: Options) => {
     }
   }
 
-  /** 导出的环境不含请求记录和最近使用地址。 */
+  /** 导出的环境不含请求记录。 */
   const exportData = async (kind: 'export' | 'exportProfile', destination: Destination) => {
     const isProfile = kind === 'exportProfile'
     if (isProfile) await options.exportFile(destination, settings.ruleText, 'rules')
@@ -399,22 +509,32 @@ const createWorkbench = async (options: Options) => {
     notify(isProfile ? '已导出当前环境的规则。' : '已导出请求摘要，未包含请求头和正文。')
   }
 
-  const requireTarget = () => {
-    if (!active) throw problem('NO_TARGET', '请在「网络请求」打开独立窗口。')
-    return active
+  const runTrace = async (command: TraceCommand) => {
+    switch (command.kind) {
+      case 'start':
+        if (command.source === 'phone' && !usbInspector.state.captureNetwork)
+          await usbInspector.setCaptureNetwork(true)
+        return traces.start(command)
+      case 'stop':
+        return traces.stop()
+      case 'rename':
+        return traces.rename(command.id, command.name)
+      case 'remove':
+        return traces.remove(command.id)
+      case 'reveal':
+        return options.openFolder(traces.getFolder(command.id))
+      case 'export':
+        await traces.share(command.id, await options.pickFolder(command.destination), command.keepSecrets)
+        notify(command.keepSecrets ? '已导出录制，包含登录凭据。' : '已导出录制，登录凭据已去掉。')
+    }
   }
 
   const execute = async (command: Exclude<Command, { kind: 'window' }>) => {
     notice = ''
     switch (command.kind) {
-      case 'start':
-        return start(command.url)
-      case 'demo':
-        return start()
-      case 'forget':
-        return settings.forget()
-      case 'stop':
-        return stop()
+      case 'trace':
+        await runTrace(command.operation)
+        return
       case 'systemProxy':
         if (!command.enabled) return system.disable()
         if (!proxy) throw problem('NO_PROXY', '请先启动本机代理。')
@@ -431,38 +551,19 @@ const createWorkbench = async (options: Options) => {
         proxy?.refresh()
         return
       case 'stopProxy':
+        usbAuto.stop()
+        await usb.cleanup()
         if (system.needsRestore) await system.disable()
         proxy?.close()
         proxy = undefined
         breaks.clear()
         await certificate.suspend()
-        if (!active && capture.isPaused) capture.toggle()
+        if (capture.isPaused) capture.toggle()
         return
-      case 'show':
-        return show(requireTarget())
-      case 'devTools':
-        return requireTarget().browser?.devTools.toggle()
-      case 'reload': {
-        const target = requireTarget()
-        if (!target.browser) return show(target)
-        return target.browser.reload()
-      }
       case 'clear':
-        settings.engine.pages.clear()
         return capture.clear()
       case 'pause':
         return capture.toggle()
-      case 'connect':
-        return connect(requireTarget(), command.address)
-      case 'interfaces':
-        addresses = getAddresses()
-        return
-      case 'disconnect': {
-        const target = requireTarget()
-        target.mobile?.close()
-        target.mobile = undefined
-        return
-      }
       case 'openProject': {
         const url = certificate.getProjectUrl()
         if (!url) throw problem('NO_PROJECT', '请先启动本地项目的 HTTPS 代理。')
@@ -477,19 +578,72 @@ const createWorkbench = async (options: Options) => {
         if (proxy && command.port !== proxy.port) throw problem('PROXY_RUNNING', '请先停止代理再更换端口。')
         return settings.update(command)
       case 'managed':
-        if (command.action === 'close') {
-          await external.close()
-          return
+        switch (command.action) {
+          case 'close':
+            await external.close()
+            return
+          case 'show':
+            if (external.running) return external.show()
+            await launchManaged({
+              profile: command.profile ?? 'default',
+              channel: command.engine === 'external' ? (command.channel ?? 'external') : 'embedded',
+              useProxy: true,
+              bypass: [],
+              width: 1280,
+              height: 860,
+              url: command.url
+            })
+            return
+          case 'open':
+            if (external.running) return external.show()
+            await launchManaged({
+              profile: command.profile ?? 'default',
+              channel: command.engine === 'external' ? (command.channel ?? 'external') : 'embedded',
+              useProxy: true,
+              bypass: [],
+              width: 1280,
+              height: 860,
+              url: command.url
+            })
+            return
+          case 'detach':
+            await external.detach()
+            return
+          case 'dock':
+            external.dock()
+            return
+          case 'switchEngine': {
+            if (!proxy) await startProxy()
+            const target = command.engine ?? 'external'
+            const res = await external.switchEngine({
+              target,
+              channel: command.channel,
+              proxyPort: proxy?.port
+            })
+            const label = target === 'embedded' ? '内置调试浏览器' : '外部 ' + res.channel
+            const syncParts: string[] = []
+            if (res.cookies > 0) syncParts.push(res.cookies + ' 条 Cookie')
+            if (res.storage) syncParts.push('当前页 Storage')
+            notify('已切换到' + label + (syncParts.length ? '，并同步 ' + syncParts.join('与 ') : '') + '。')
+            return
+          }
+          case 'back':
+          case 'forward':
+          case 'reload':
+          case 'devTools':
+          case 'newTab':
+          case 'selectTab':
+          case 'closeTab':
+          case 'navigate':
+            await external.uiControl(
+              command.action,
+              command.action === 'navigate' || command.action === 'newTab' ? command.url : command.tabId
+            )
+            return
+          case 'viewport':
+            external.setViewport(command.surface ?? 'embedded', Boolean(command.visible), command.bounds)
+            return
         }
-        if (external.running) return external.show()
-        await launchManaged({
-          profile: 'default',
-          channel: 'auto',
-          useProxy: true,
-          bypass: [],
-          width: 1280,
-          height: 860
-        })
         return
       case 'clearOverrides':
         await removeOverrides()
@@ -515,14 +669,12 @@ const createWorkbench = async (options: Options) => {
     }
   }
 
-  /** 生效规则变化后同步 HTTPS 站点、代理连接、系统 PAC 和独立窗口的拦截范围。 */
+  /** 生效规则变化后同步 HTTPS 站点、代理连接、系统 PAC 和调试浏览器。 */
   const syncRuntime = async () => {
     await certificate.syncRules()
     proxy?.refresh()
     await system.refresh()
-    await active?.browser?.refresh().catch(() => {
-      notify('规则已保存，独立窗口需要重新打开才能应用。')
-    })
+    void external.refreshProxy()
   }
 
   /** 防止快速点击造成两次启动或并发写入同一配置。 */
@@ -536,7 +688,20 @@ const createWorkbench = async (options: Options) => {
       schedule()
     }
   }
-  const run = (command: Exclude<Command, { kind: 'window' }>) => exclusive(() => execute(command))
+  const run = (command: Exclude<Command, { kind: 'window' }>) => {
+    // 视口同步与轻量的标签/导航操作不占全局互斥锁，避免阻塞界面响应
+    if (
+      command.kind === 'managed' &&
+      ['viewport', 'back', 'forward', 'reload', 'devTools', 'selectTab', 'closeTab', 'dock'].includes(
+        command.action
+      )
+    ) {
+      return execute(command).then(() => schedule())
+    }
+    // 录制与代理、浏览器的启停互不影响，停止录制不能被其他操作挡住。
+    if (command.kind === 'trace') return execute(command).then(() => schedule())
+    return exclusive(() => execute(command))
+  }
 
   /** 临时规则只在内存中生效，到期由计时器撤销，忙碌时稍后重试。 */
   const overrideTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -587,20 +752,23 @@ const createWorkbench = async (options: Options) => {
     return record
   }
 
-  /** 释放调试窗口和本机服务。 */
+  /** 释放调试浏览器和本机服务。 */
   const dispose = () => {
     isDisposed = true
     clearTimeout(timer)
     for (const item of overrideTimers.values()) clearTimeout(item)
     overrideTimers.clear()
+    void traces.dispose()
     external.dispose()
+    void usbInspector.dispose().catch(() => undefined)
+    usbAuto.stop()
+    void usb.cleanup().catch(() => undefined)
     breaks.clear()
     settings.close()
     system.dispose()
     proxy?.close()
     proxy = undefined
     certificate.dispose()
-    stop()
     capture.clear()
   }
 
@@ -613,10 +781,23 @@ const createWorkbench = async (options: Options) => {
     run,
     overrides,
     managed,
+    phone,
+    traces,
+    runTrace,
     detail,
     schedule,
     dispose,
-    releaseSystem: () => (system.needsRestore ? system.disable() : undefined)
+    releaseSystem: () => {
+      const tasks: Promise<unknown>[] = []
+      if (traces.isBusy) tasks.push(traces.dispose())
+      if (system.needsRestore) tasks.push(system.disable())
+      usbAuto.stop()
+      if (usb.isInUse) tasks.push(usb.cleanup())
+      // 窗口关闭后进程很快退出，手机端口映射要在此之前清理完。
+      if (phonePorts.size) tasks.push(phonePorts.release())
+      if (usbInspector.isActive) tasks.push(usbInspector.dispose())
+      return tasks.length ? Promise.allSettled(tasks).then(() => undefined) : undefined
+    }
   }
 }
 

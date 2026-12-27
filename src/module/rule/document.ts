@@ -1,9 +1,8 @@
 /** 表单只负责生成规则原文。已经存在的规则始终按原始行号局部编辑。 */
-import { demoSite, type Rule } from './dto'
+import type { Rule } from './dto'
 import { parseEndpoint } from './address'
 
 export type RuleLine = { line: number; rule: Rule }
-export const demoHost = 'demo.wavelock.test'
 
 /** 列表展示与目标状态必须对应同一项操作。 */
 export const primaryOperator = (items: string[]) =>
@@ -62,7 +61,7 @@ const operators = (rule: Rule) => {
 
 const formatLine = (rule: Rule) => {
   if (rule.row) return (rule.isEnabled ? '' : '# ') + rule.row.raw
-  const site = rule.site === demoSite ? demoHost : rule.site
+  const site = rule.site
   const prefix = rule.includeChildren ? site.replace(/^((?:https?:\/\/)?)/, '$1***.') : site
   const pattern =
     rule.path === '/*'

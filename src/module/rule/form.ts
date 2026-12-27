@@ -1,6 +1,6 @@
 /** 表单只要求用户选择目的和输入地址。路径拼接、域名范围和批量导入在这里统一转换。 */
 import { limit } from '@/config/limit'
-import { demoSite, ruleSchema, type Rule, type Action } from './dto'
+import { ruleSchema, type Rule, type Action } from './dto'
 import { parsePattern } from './address'
 
 type Mode = 'site' | 'prefix' | 'exact'
@@ -8,7 +8,6 @@ type Draft = {
   id: string
   isEnabled: boolean
   source: string
-  isDemo: boolean
   includeChildren: boolean
   mode: Mode
   method: Rule['method']
@@ -31,7 +30,7 @@ const kinds = { ...formKinds, native: '组合规则' }
 /** 把内部路径规则显示为不需要通配符的地址。 */
 const displaySource = (rule: Rule) => {
   if (rule.action.kind === 'native' && rule.row) return rule.row.patterns.join(' ')
-  const site = rule.site === demoSite ? '本地示例' : rule.site
+  const site = rule.site
   if (rule.path === '/*') return site
   return site + rule.path.replace(/\*$/, '')
 }
@@ -65,16 +64,10 @@ const createForm = (rule?: Rule): Draft => {
   if (rule && rule.path !== '/*') {
     mode = rule.path.endsWith('/*') ? 'prefix' : 'exact'
   }
-  const isDemo = rule?.site === demoSite
-  let source = rule ? displaySource(rule) : ''
-  if (isDemo) {
-    source = source.slice('本地示例'.length) || '/'
-  }
   return {
     id: rule?.id ?? crypto.randomUUID(),
     isEnabled: rule?.isEnabled ?? true,
-    source,
-    isDemo,
+    source: rule ? displaySource(rule) : '',
     mode,
     includeChildren: Boolean(rule?.includeChildren),
     method: rule?.method ?? '*',
@@ -92,14 +85,8 @@ const inferMode = (source: string): Mode => {
 /** 来源网址里的查询只用于演示和实际转发，不作为需要保存的匹配条件。 */
 const parseForm = (draft: Draft): Parsed => {
   const text = draft.source.trim().split(/[?#]/)[0]
-  const value = draft.isDemo ? 'localhost' + text : text
-  const pattern = parsePattern(value)
-  if (!pattern || (draft.isDemo && !text.startsWith('/'))) {
-    return {
-      success: false,
-      message: draft.isDemo ? '请输入以 / 开头的路径。' : '请输入有效域名或网址，例如 api.example.com。'
-    }
-  }
+  const pattern = parsePattern(text)
+  if (!pattern) return { success: false, message: '请输入有效域名或网址，例如 api.example.com。' }
   let path = pattern.pathname
   if (draft.mode === 'site') {
     path = '/*'
@@ -111,11 +98,11 @@ const parseForm = (draft: Draft): Parsed => {
 
   const result = ruleSchema.safeParse({
     id: draft.id,
-    site: draft.isDemo ? demoSite : pattern.site,
+    site: pattern.site,
     path,
     method: draft.method,
     isEnabled: draft.isEnabled,
-    includeChildren: !draft.isDemo && !pattern.wildcard && draft.includeChildren,
+    includeChildren: !pattern.wildcard && draft.includeChildren,
     action: draft.action
   })
   if (result.success) return { success: true, rule: result.data }

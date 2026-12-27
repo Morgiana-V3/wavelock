@@ -27,7 +27,7 @@ const createResponseEdits = (capture: Capture, getSites: () => string[]) => {
     const url = request && URL.parse(request.url)
     const key = getKey(request)
     if (!request || !url || !key || request.rule === 'mock' || !getSites().includes(url.origin)) {
-      throw problem('RESPONSE_NOT_AVAILABLE', '请选择当前 HTTPS 调试站点返回的真实请求。')
+      throw problem('RESPONSE_NOT_AVAILABLE', '请选择一条已解密的 HTTPS 请求。')
     }
     const detail = capture.getDetail(request.id)
     const original = new Map(

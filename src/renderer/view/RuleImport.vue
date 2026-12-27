@@ -395,17 +395,17 @@ const submit = async () => {
   .nav {
     padding: 3px;
     margin-bottom: 16px;
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--soft);
+    .segment-mark(6px);
   }
   .nav-btn {
     .action();
+    position: relative;
     flex: 1;
     color: var(--muted);
     &[aria-pressed='true'] {
-      background: var(--paper);
-      box-shadow: var(--segment-shadow);
-      color: var(--ink);
+      .segment-active();
     }
   }
   .tip,
@@ -425,7 +425,7 @@ const submit = async () => {
     min-height: 156px;
     padding: 20px;
     border: 1px dashed var(--outline);
-    border-radius: 12px;
+    border-radius: 8px;
     background: var(--rail);
     font-size: 13px;
     color: var(--muted);
@@ -466,7 +466,7 @@ const submit = async () => {
     max-height: 37vh;
     overflow: auto;
     border: var(--hairline);
-    border-radius: 10px;
+    border-radius: 8px;
   }
   .row,
   .entry {
@@ -526,7 +526,7 @@ const submit = async () => {
     max-height: 92px;
     padding: 8px 12px;
     overflow: auto;
-    border-radius: 9px;
+    border-radius: 6px;
     background: var(--alert);
   }
   .entry {

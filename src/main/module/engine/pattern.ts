@@ -44,7 +44,7 @@ const expression = (pattern: string) => {
     const re = new RegExp(source[1], source[2].replace('g', ''))
     const exec = (value: string) => {
       try {
-        return matcher.runInNewContext({ re, value }, { timeout: 25 }) as RegExpExecArray | null
+        return matcher.runInNewContext({ re, value }, { timeout: limit.ruleMs }) as RegExpExecArray | null
       } catch {
         return null
       }

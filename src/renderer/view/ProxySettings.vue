@@ -14,13 +14,13 @@
             本机代理
             <Tooltip
               label="本机代理说明"
-              text="仅监听本机。打开「系统代理」才会设置 Windows 分流。停止代理后可修改端口。"
+              text="只有这台电脑能连接。用侧栏的环境开关启动或停止，打开「系统代理」后才会接入 Windows 的浏览器和应用。"
             />
           </h2>
           <form
             class="port-form"
             novalidate
-            @submit.prevent="finish(false)"
+            @submit.prevent="finish"
           >
             <label
               class="port-field"
@@ -40,14 +40,14 @@
             </label>
             <Tooltip
               v-if="!state.proxy.isRunning"
-              text="自动选端口并启动"
+              text="随机换一个端口"
             >
               <button
                 class="auto-btn"
                 type="button"
-                aria-label="自动选端口并启动"
+                aria-label="随机换一个端口"
                 :disabled="isBusy"
-                @click="autoStart"
+                @click="shuffle"
               >
                 <Shuffle :size="15" />
               </button>
@@ -61,24 +61,14 @@
         >
           {{ isValid ? portError : '端口范围为 1024 到 65535。' }}
         </p>
+        <p
+          v-else-if="state.proxy.isRunning"
+          class="lock-tip"
+        >
+          代理运行中。先关闭侧栏的环境开关，再修改端口。
+        </p>
       </div>
       <div class="group">
-        <div class="row">
-          <h2 class="name">
-            系统代理
-            <Tooltip
-              label="系统代理说明"
-              :text="systemTip"
-            />
-          </h2>
-          <button
-            class="secondary-btn"
-            :disabled="isBusy || !isReady"
-            @click="switchSystem"
-          >
-            {{ isSystem ? '关闭系统代理' : '开启系统代理' }}
-          </button>
-        </div>
         <div class="row">
           <h2 class="name">
             浏览器扩展（可选）
@@ -106,7 +96,7 @@
             自动配置（PAC）
             <Tooltip
               label="自动配置说明"
-              text="将地址填入浏览器的自动配置网址，只接入规则域名和选中的 HTTPS 站点。增删域名后重新应用配置。"
+              text="把地址填到浏览器的自动代理配置里，只接入规则里的域名和「HTTPS 范围」里的站点。增删域名后需要重新应用。"
             />
           </h2>
           <Tooltip text="复制自动配置地址">
@@ -126,7 +116,7 @@
             手动设置
             <Tooltip
               label="手动设置说明"
-              text="在应用的 HTTP 代理设置中填入主机和端口。结束时先恢复应用设置，再停止代理。"
+              text="在应用的 HTTP 代理设置里填写主机和端口。用完先恢复应用的设置，再停止代理。"
             />
           </h2>
           <Tooltip text="复制代理地址">
@@ -143,62 +133,50 @@
         </div>
       </div>
       <div class="buttons">
-        <template v-if="!state.proxy.isRunning">
-          <button
-            class="secondary-btn"
-            :disabled="isBusy || !isValid"
-            @click="finish(false)"
-          >
-            保存端口
-          </button>
-          <button
-            class="primary-btn"
-            :disabled="isBusy || !isValid"
-            @click="finish(true)"
-          >
-            <Play
-              :size="13"
-              fill="currentColor"
-            />
-            启动代理
-          </button>
-        </template>
+        <button
+          v-if="isValid && !isReady"
+          class="primary-btn"
+          :disabled="isBusy"
+          @click="startProxy(true)"
+        >
+          自动选端口并启动
+        </button>
         <button
           v-else
           class="primary-btn"
-          @click="emit('close')"
+          :disabled="isBusy || !isValid"
+          @click="finish"
         >
-          完成
+          {{ !isChanged ? '完成' : portError ? '保存并启动' : '保存端口' }}
         </button>
       </div>
     </div>
   </Dialog>
 </template>
 <script lang="ts" setup>
-/** 提供代理端口设置和浏览器、应用的接入方式。 */
+/** 修改代理端口，查看浏览器和应用的接入地址。启停在侧栏，只有端口被占用、启动失败时才在这里继续启动。 */
 import { computed, ref } from 'vue'
-import { Copy, FolderOpen, Play, Shuffle } from 'lucide-vue-next'
+import { Copy, FolderOpen, Shuffle } from 'lucide-vue-next'
 import { portSchema } from '@/module/rule'
 import Dialog from '@/renderer/component/Dialog.vue'
 import Tooltip from '@/renderer/component/Tooltip.vue'
-import { useSystemProxy } from '@/renderer/hook/use-system-proxy'
 import { useHttps } from '@/renderer/hook/use-https'
 import { workbench } from '@/renderer/store/workbench'
 import { copy } from '@/renderer/tool/copy'
 
 const emit = defineEmits<{ close: [] }>()
 const { state, portError, isBusy, run } = workbench
-const { isSystem, systemTip, toggleSystem } = useSystemProxy()
 const { startProxy } = useHttps()
 const port = ref(String(state.value?.proxy.port ?? ''))
 const isValid = computed(() => /^\d+$/.test(port.value) && portSchema.safeParse(Number(port.value)).success)
 const isReady = computed(
   () => isValid.value && (!portError.value || Number(port.value) !== state.value?.proxy.port)
 )
+const isChanged = computed(() => port.value !== String(state.value?.proxy.port ?? ''))
 const address = computed(() => (isValid.value ? '127.0.0.1:' + Number(port.value) : '—'))
 const pac = computed(() => (isValid.value ? 'http://' + address.value + '/proxy.pac' : '—'))
 const extensionHint =
-  '仅希望一个浏览器配置使用代理时，打开 chrome://extensions 或 edge://extensions，开启开发者模式，选择「加载已解压的扩展」。加载后，在 WAVELOCK 扩展中点击「按规则接入」。'
+  '只想让一个浏览器使用代理时，打开 chrome://extensions 或 edge://extensions，开启开发者模式，选择「加载已解压的扩展」。加载后，在 WAVELOCK 扩展中点击「按规则接入」。'
 const connection = computed(() => {
   const mode = state.value?.proxy.extension
   if (mode === 'https') return '当前仅接入 HTTPS 范围内的站点。要接入全部规则，请在扩展中取消此限制。'
@@ -210,16 +188,17 @@ const save = async (value: number) => {
   if (config.port === value) return true
   return run({ kind: 'configure', port: value, isRecordingAll: config.isRecordingAll })
 }
-const switchSystem = async () => {
-  if (!isReady.value || !(await save(Number(port.value)))) return
-  if (await toggleSystem()) emit('close')
-}
-const finish = async (shouldStart: boolean) => {
-  if (isBusy.value || !isValid.value || !(await save(Number(port.value)))) return
+const finish = async () => {
+  if (isBusy.value || !isValid.value) return
+  const shouldStart = isChanged.value && Boolean(portError.value)
+  if (!(await save(Number(port.value)))) return
   if (shouldStart) await startProxy()
   else emit('close')
 }
-const autoStart = () => startProxy(true)
+/** 避开系统常用端口。万一仍被占用，启动时会给出提示。 */
+const shuffle = () => {
+  port.value = String(20000 + Math.floor(Math.random() * 20000))
+}
 </script>
 <style lang="less" scoped>
 .view--proxy-settings {
@@ -318,10 +297,19 @@ const autoStart = () => startProxy(true)
     font: 13px/20px var(--body);
     color: var(--muted);
   }
-  .error-tip {
+  .error-tip,
+  .lock-tip {
+    margin-bottom: 8px;
     font-size: 12px;
-    color: var(--danger);
     text-align: right;
+  }
+
+  .error-tip {
+    color: var(--danger);
+  }
+
+  .lock-tip {
+    color: var(--muted);
   }
 }
 </style>

@@ -1,1 +1,1 @@
-export { relay } from './service'
+export { filterHeaders } from './http'

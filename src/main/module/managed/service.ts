@@ -1,43 +1,86 @@
 /**
- * 托管外部浏览器：用本机 Chrome/Edge 打开持久化的独立资料目录，流量显式指向 WAVELOCK 代理。
- * 与 Electron 独立窗口不同，它允许跨站跳转、弹窗和第三方登录，适合 OAuth 等真实流程的调试。
+ * 托管调试浏览器：默认使用 Electron 原生 WebContentsView 内置 Chromium（零外部依赖，支持嵌入主窗口与零刷新分离独立窗口），
+ * 也支持一键切换到本机外部 Chrome/Edge，并在切换时自动同步全部 Cookie 与当前页 Storage。
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join, resolve as resolvePath } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ChildProcess } from 'node:child_process'
+import type { BrowserWindow } from 'electron'
 import { limit } from '@/config/limit'
 import { getErrorCode, problem } from '@/main/lib/result'
 import { type Capture } from '@/main/module/capture'
+import type { TracePort, TraceService } from '@/main/module/trace'
 import { createCdp, type Cdp } from './cdp'
 import { findBrowser, launchBrowser, type Channel } from './chrome'
+import {
+  clearEmbeddedProfile,
+  createEmbeddedBrowser,
+  type Bounds,
+  type EmbeddedBrowser,
+  type Surface
+} from './embedded'
 import { parseKey } from './keys'
 import { createMocks, type MockInput, type Paused } from './mock'
 import { createRecorder, type Recorder } from './network'
-import { describeElement, findByText, forceValue, hitTest, prepareFill } from './page'
+import {
+  describeElement,
+  findByText,
+  forceValue,
+  hitTest,
+  prepareFill,
+  queryDeep,
+  resolveFileInput,
+  scrollElement
+} from './page'
 import { formatTree, type AxNode } from './snapshot'
+import {
+  applyOriginStorage,
+  captureOriginStorage,
+  fromElectronCookies,
+  readCookiesFromCdp,
+  toElectronCookieDetails,
+  writeCookiesToCdp,
+  type SyncCookie
+} from './sync'
 
-type Options = { capture: Capture; directory: string; onChange: () => void }
+type Options = {
+  capture: Capture
+  traces: TraceService
+  directory: string
+  onChange: () => void
+  getMainWindow?: () => BrowserWindow | undefined
+  onRegisterWindow?: (win: BrowserWindow) => () => void
+  onRequestMainTab?: () => void
+  getPacInfo?: (proxyPort: number) => Promise<{ pacUrl?: string; upstreamProxy: string | null }>
+}
 type Page = {
   targetId: string
   sessionId: string
   url: string
   title: string
   recorder: Recorder
+  trace: TracePort
   dialog?: { type: string; message: string }
+  /** 各 frame 的默认执行上下文 ID，用于定位 iframe 内元素。 */
+  contexts: Map<string, number>
   /** 主文档 load 与同文档跳转的累计次数，导航按它判断完成。 */
   loads: number
   /** 主框架当前文档的加载标识及其 load 事件是否已到达 */
   loaderId?: string
   loaded: boolean
+  ready?: Promise<void>
 }
 type Session = {
   cdp: Cdp
-  child: ChildProcess
+  engine: 'embedded' | 'external'
+  embedded?: EmbeddedBrowser
+  child?: ChildProcess
   profile: string
   channel: string
   proxyPort?: number
+  upstreamProxy: string | null
   bypass: string[]
   startedAt: number
   pages: Map<string, Page>
@@ -54,10 +97,11 @@ type ConsoleEntry = {
   text: string
   url?: string
 }
+type LaunchChannel = 'embedded' | Channel
 type LaunchInput = {
   profile: string
   url?: string
-  channel: Channel
+  channel: LaunchChannel
   proxyPort?: number
   bypass: string[]
   width: number
@@ -122,14 +166,21 @@ const createManagedBrowser = (options: Options) => {
   const pushLog = (entry: Omit<ConsoleEntry, 'seq' | 'at'>) => {
     logs.push({ ...entry, text: clip(entry.text), seq: ++consoleSeq, at: Date.now() })
     if (logs.length > limit.consoleEntries) logs.shift()
+    session?.pages.get(entry.pageId)?.trace.log(entry)
   }
 
   const requireSession = () => {
-    if (!session) throw problem('NO_BROWSER_SESSION', '托管浏览器未启动，请先调用 browser_launch。')
+    if (!session) throw problem('NO_BROWSER_SESSION', '调试浏览器未启动，请先调用 browser_launch。')
     return session
   }
   /** 用户可能在浏览器里自己切换标签页，未指定页面时以前台可见的标签页为准。 */
   const followVisible = async (current: Session) => {
+    if (current.embedded) {
+      if (current.embedded.activeId && current.pages.has(current.embedded.activeId)) {
+        current.activeId = current.embedded.activeId
+      }
+      return
+    }
     const pages = [...current.pages.values()]
     if (pages.length < 2) return
     const visible = await Promise.all(
@@ -157,7 +208,7 @@ const createManagedBrowser = (options: Options) => {
       : (current.activeId ?? [...current.pages.keys()].at(-1))
     const page = key ? current.pages.get(key) : undefined
     if (!page)
-      throw problem('NO_PAGE', id ? '找不到该标签页，请用 page_tabs 查看。' : '托管浏览器没有打开的页面。')
+      throw problem('NO_PAGE', id ? '找不到该标签页，请用 page_tabs 查看。' : '调试浏览器没有打开的页面。')
     return { session: current, page }
   }
   const sendTo =
@@ -169,6 +220,7 @@ const createManagedBrowser = (options: Options) => {
     const page = target.pages.get(targetId)
     if (!page) return
     page.recorder.dispose()
+    page.trace.close()
     target.pages.delete(targetId)
     if (target.activeId === targetId) target.activeId = [...target.pages.keys()].at(-1)
     options.onChange()
@@ -187,42 +239,60 @@ const createManagedBrowser = (options: Options) => {
       url: info.url,
       title: info.title,
       recorder: createRecorder(options.capture, send, notes),
+      trace: options.traces.open({
+        source: 'browser',
+        send: <T>(method: string, params: Record<string, unknown> = {}) =>
+          target.cdp.send<T>(method, params, sessionId, 8000),
+        getInfo: () => ({ url: page.url, title: page.title }),
+        isActive: () => (target.embedded?.activeId ?? target.activeId) === info.targetId
+      }),
+      contexts: new Map(),
       loads: 0,
       loaded: false
     }
     target.pages.set(info.targetId, page)
     target.activeId = info.targetId
-    try {
-      await Promise.all([
-        send('Network.enable', {
-          maxPostDataSize: limit.uploadBytes,
-          maxResourceBufferSize: limit.previewBytes + 16 * 1024,
-          maxTotalBufferSize: limit.previewBytes * 2
-        }),
-        send('Page.enable'),
-        send('Runtime.enable'),
-        send('Log.enable'),
-        syncFetch(target, page)
-      ])
-    } catch (error) {
-      console.warn('托管页面初始化失败', getErrorCode(error))
-    }
-    await send('Runtime.runIfWaitingForDebugger').catch(() => undefined)
-    // 启动时已打开的页面可能在接管前就完成了加载，不会再收到 load 事件。
-    try {
-      const tree = (await send('Page.getFrameTree')) as { frameTree: { frame: { loaderId: string } } }
-      const ready = (await send('Runtime.evaluate', {
-        expression: 'document.readyState',
-        returnByValue: true
-      })) as { result?: { value?: string } }
-      if (page.loaderId === undefined) {
-        page.loaderId = tree.frameTree.frame.loaderId
-        page.loaded = ready.result?.value === 'complete'
+    const init = (async () => {
+      try {
+        await Promise.all([
+          send('Network.enable', {
+            maxPostDataSize: limit.uploadBytes,
+            maxResourceBufferSize: limit.previewBytes + 16 * 1024,
+            maxTotalBufferSize: limit.previewBytes * 2
+          }),
+          send('Page.enable'),
+          send('Runtime.enable'),
+          send('Log.enable'),
+          page.trace.ready,
+          // 调试浏览器有自己的控制台，规则的自动抓取不再重复处理。
+          send('Page.addScriptToEvaluateOnNewDocument', {
+            source: "Object.defineProperty(window,Symbol.for('wavelock.managed'),{value:true})"
+          }),
+          syncFetch(target, page)
+        ])
+      } catch (error) {
+        console.warn('调试页面初始化失败', getErrorCode(error))
       }
-    } catch {
-      // 页面在初始化期间关闭或跳转，交给后续事件处理。
-    }
-    options.onChange()
+      void page.trace.join()
+      await send('Runtime.runIfWaitingForDebugger').catch(() => undefined)
+      // 启动时已打开的页面可能在接管前就完成了加载，不会再收到 load 事件。
+      try {
+        const tree = (await send('Page.getFrameTree')) as { frameTree: { frame: { loaderId: string } } }
+        const ready = (await send('Runtime.evaluate', {
+          expression: 'document.readyState',
+          returnByValue: true
+        })) as { result?: { value?: string } }
+        if (page.loaderId === undefined) {
+          page.loaderId = tree.frameTree.frame.loaderId
+          page.loaded = ready.result?.value === 'complete'
+        }
+      } catch {
+        // 页面在初始化期间关闭或跳转，交给后续事件处理。
+      }
+      options.onChange()
+    })()
+    page.ready = init
+    await init
   }
 
   const handleEvent =
@@ -260,6 +330,7 @@ const createManagedBrowser = (options: Options) => {
       const page = [...target.pages.values()].find((item) => item.sessionId === sessionId)
       if (!page) return
       if (method.startsWith('Network.')) return page.recorder.handle(method, params)
+      page.trace.handle(method, params)
       if (method === 'Fetch.requestPaused') {
         const paused = params as unknown as Paused
         handling++
@@ -267,7 +338,7 @@ const createManagedBrowser = (options: Options) => {
           .handle(sendTo(target, page), paused, (networkId, mock) =>
             page.recorder.note(
               networkId,
-              '托管浏览器模拟' + (mock.label ? '：' + mock.label : '') + '（' + mock.id.slice(0, 8) + '）'
+              '调试浏览器模拟' + (mock.label ? '：' + mock.label : '') + '（' + mock.id.slice(0, 8) + '）'
             )
           )
           .catch(() =>
@@ -281,6 +352,27 @@ const createManagedBrowser = (options: Options) => {
             deferred = false
             for (const item of target.pages.values()) void syncFetch(target, item)
           })
+        return
+      }
+      if (method === 'Runtime.executionContextCreated') {
+        const ctx = params.context as {
+          id: number
+          auxData?: { frameId?: string; isDefault?: boolean }
+        }
+        if (ctx.auxData?.frameId && ctx.auxData.isDefault) {
+          page.contexts.set(ctx.auxData.frameId, ctx.id)
+        }
+        return
+      }
+      if (method === 'Runtime.executionContextDestroyed') {
+        const destroyedId = Number(params.executionContextId)
+        for (const [frameId, contextId] of page.contexts.entries()) {
+          if (contextId === destroyedId) page.contexts.delete(frameId)
+        }
+        return
+      }
+      if (method === 'Runtime.executionContextsCleared') {
+        page.contexts.clear()
         return
       }
       if (method === 'Runtime.consoleAPICalled') {
@@ -309,9 +401,7 @@ const createManagedBrowser = (options: Options) => {
           level: 'error',
           source: 'exception',
           text: details.exception?.description ?? details.text ?? '未捕获异常',
-          url: details.url
-            ? details.url.split('?')[0] + ':' + ((details.lineNumber ?? 0) + 1)
-            : undefined
+          url: details.url ? details.url.split('?')[0] + ':' + ((details.lineNumber ?? 0) + 1) : undefined
         })
         return
       }
@@ -366,7 +456,10 @@ const createManagedBrowser = (options: Options) => {
   const cleanup = (target: Session) => {
     if (session !== target) return
     session = undefined
-    for (const page of target.pages.values()) page.recorder.dispose()
+    for (const page of target.pages.values()) {
+      page.recorder.dispose()
+      page.trace.close()
+    }
     target.pages.clear()
     target.cdp.close()
     options.onChange()
@@ -375,78 +468,123 @@ const createManagedBrowser = (options: Options) => {
   const launch = async (input: LaunchInput) => {
     if (!profileName.test(input.profile))
       throw problem('INVALID_PROFILE', '资料名只能包含字母、数字、下划线和短横线。')
-    if (session || starting) throw problem('ALREADY_RUNNING', '托管浏览器已在运行，请先 browser_close。')
+    if (session || starting) throw problem('ALREADY_RUNNING', '调试浏览器已在运行，请先 browser_close。')
     const startUrl = input.url ? URL.parse(input.url) : undefined
     if (input.url && (!startUrl || !['http:', 'https:'].includes(startUrl.protocol)))
       throw problem('INVALID_URL', '只能打开 HTTP 或 HTTPS 地址。')
     starting = true
     try {
-      const found = findBrowser(input.channel)
       const profileDir = join(profilesDir, input.profile)
       await mkdir(profileDir, { recursive: true })
-      const {
-        child,
-        input: writer,
-        output
-      } = launchBrowser({
-        path: found.path,
-        profileDir,
-        proxyPort: input.proxyPort,
-        bypass: input.bypass,
-        width: input.width,
-        height: input.height,
-        startUrl: startUrl?.href
-      })
-      const cdp = createCdp(writer, output)
-      const target: Session = {
-        cdp,
-        child,
-        profile: input.profile,
-        channel: found.channel,
-        proxyPort: input.proxyPort,
-        bypass: input.bypass,
-        startedAt: Date.now(),
-        pages: new Map()
+      const pacInfo =
+        input.proxyPort && options.getPacInfo ? await options.getPacInfo(input.proxyPort) : undefined
+      const useEmbedded =
+        input.channel === 'embedded' || (input.channel === 'auto' && Boolean(options.getMainWindow))
+
+      let target: Session
+      if (useEmbedded) {
+        if (!options.getMainWindow || !options.onRegisterWindow) {
+          throw problem('NO_BROWSER', '这里不能使用内置浏览器，请改用 Chrome 或 Edge。')
+        }
+        const embedded = await createEmbeddedBrowser({
+          profile: input.profile,
+          proxyPort: input.proxyPort,
+          pacUrl: pacInfo?.pacUrl,
+          bypass: input.bypass,
+          width: input.width,
+          height: input.height,
+          startUrl: startUrl?.href,
+          getMainWindow: options.getMainWindow,
+          onRegisterWindow: options.onRegisterWindow,
+          onStateChange: options.onChange,
+          onRequestMainTab: options.onRequestMainTab
+        })
+        target = {
+          cdp: embedded.cdp,
+          engine: 'embedded',
+          embedded,
+          profile: input.profile,
+          channel: 'embedded',
+          proxyPort: input.proxyPort,
+          upstreamProxy: pacInfo?.upstreamProxy ?? null,
+          bypass: input.bypass,
+          startedAt: Date.now(),
+          pages: new Map()
+        }
+        embedded.cdp.onClose(() => cleanup(target))
+      } else {
+        const found = findBrowser(input.channel === 'embedded' ? 'auto' : input.channel)
+        const {
+          child,
+          input: writer,
+          output
+        } = launchBrowser({
+          path: found.path,
+          profileDir,
+          proxyPort: input.proxyPort,
+          pacUrl: pacInfo?.pacUrl,
+          bypass: input.bypass,
+          width: input.width,
+          height: input.height,
+          startUrl: startUrl?.href
+        })
+        const cdp = createCdp(writer, output)
+        target = {
+          cdp,
+          engine: 'external',
+          child,
+          profile: input.profile,
+          channel: found.channel,
+          proxyPort: input.proxyPort,
+          upstreamProxy: pacInfo?.upstreamProxy ?? null,
+          bypass: input.bypass,
+          startedAt: Date.now(),
+          pages: new Map()
+        }
+        let exited = false
+        child.once('exit', () => {
+          exited = true
+          cleanup(target)
+        })
+        child.once('error', () => {
+          exited = true
+          cdp.close()
+        })
+        cdp.onClose(() => {
+          if (!child.killed && child.exitCode === null) child.kill()
+        })
+        try {
+          await cdp.send('Browser.getVersion', {}, undefined, 15_000)
+        } catch {
+          if (!child.killed) child.kill()
+          throw problem(
+            'LAUNCH_FAILED',
+            exited
+              ? '浏览器启动后立即退出。该资料目录可能已被另一个浏览器窗口占用，请关闭后重试。'
+              : '浏览器没有响应，请检查 Chrome 或 Edge 的安装，或换用另一个。'
+          )
+        }
       }
-      let exited = false
-      child.once('exit', () => {
-        exited = true
-        cleanup(target)
-      })
-      child.once('error', () => {
-        exited = true
-        cdp.close()
-      })
-      cdp.onClose(() => {
-        if (!child.killed && child.exitCode === null) child.kill()
-      })
-      try {
-        await cdp.send('Browser.getVersion', {}, undefined, 15_000)
-      } catch {
-        if (!child.killed) child.kill()
-        throw problem(
-          'LAUNCH_FAILED',
-          exited
-            ? '浏览器启动后立即退出。该资料目录可能已被另一个浏览器窗口占用，请关闭后重试。'
-            : '浏览器未响应调试管道，请检查安装或换用 channel。'
-        )
-      }
+
       session = target
-      cdp.on(handleEvent(target))
-      await cdp.send('Target.setDiscoverTargets', { discover: true })
-      await cdp.send('Target.setAutoAttach', {
+      target.cdp.on(handleEvent(target))
+      await target.cdp.send('Target.setDiscoverTargets', { discover: true })
+      await target.cdp.send('Target.setAutoAttach', {
         autoAttach: true,
         waitForDebuggerOnStart: true,
         flatten: true
       })
       for (let i = 0; i < 50 && !target.pages.size; i++) await delay(100)
+      await Promise.all([...target.pages.values()].map((item) => item.ready).filter(Boolean))
+      if (target.embedded) {
+        target.embedded.loadInitial()
+      }
       if (startUrl) {
-        // 起始页由命令行打开，可能在接管前就已开始加载，以主框架加载完成且地址到位为准。
+        // 起始页加载完成后再返回，确保快照、点击和控制台监听就绪。
         for (let i = 0; i < 150; i++) {
           const page = [...target.pages.values()][0]
           if (page && page.loaded && page.url.startsWith(startUrl.origin)) {
-            // 地址先于文档切换到达时 loaded 还是上一个文档的，再确认一次当前文档
-            const isLoaded = await cdp
+            const isLoaded = await target.cdp
               .send<{ result?: { value?: unknown } }>(
                 'Runtime.evaluate',
                 {
@@ -476,6 +614,10 @@ const createManagedBrowser = (options: Options) => {
   /** 把浏览器窗口带到前台；所有标签页都关了但进程还在时补开一个新标签页。 */
   const show = async () => {
     const target = requireSession()
+    if (target.embedded) {
+      target.embedded.show()
+      return
+    }
     if (!target.pages.size) {
       await target.cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true })
       return
@@ -496,43 +638,117 @@ const createManagedBrowser = (options: Options) => {
   const close = async () => {
     const target = session
     if (!target) return false
+    if (target.embedded) {
+      target.embedded.close()
+      cleanup(target)
+      return true
+    }
     await target.cdp.send('Browser.close', {}, undefined, 3000).catch(() => undefined)
-    for (let i = 0; i < 30 && target.child.exitCode === null; i++) await delay(100)
-    if (target.child.exitCode === null) target.child.kill()
+    const child = target.child
+    if (child) {
+      for (let i = 0; i < 30 && child.exitCode === null; i++) await delay(100)
+      if (child.exitCode === null) child.kill()
+    }
     cleanup(target)
     return true
   }
 
   const state = () => {
     if (!session) return { running: false as const, mocks: mocks.list().length }
+    const embeddedTabs = session.embedded ? new Map(session.embedded.listTabs().map((t) => [t.id, t])) : null
     return {
       running: true as const,
+      engine: session.engine,
+      docked: session.embedded ? session.embedded.docked : false,
       profile: session.profile,
       channel: session.channel,
       proxyPort: session.proxyPort ?? null,
+      upstreamProxy: session.upstreamProxy,
       bypass: session.bypass,
       startedAt: session.startedAt,
-      activePage: session.activeId,
-      pages: [...session.pages.values()].map((page) => ({
-        id: page.targetId,
-        url: page.url.split('#')[0].slice(0, 512),
-        title: clip(page.title, 120),
-        active: page.targetId === session?.activeId,
-        dialog: page.dialog
-      })),
+      activePage: session.embedded ? (session.embedded.activeId ?? session.activeId) : session.activeId,
+      pages: [...session.pages.values()].map((page) => {
+        const meta = embeddedTabs?.get(page.targetId)
+        return {
+          id: page.targetId,
+          url: (meta?.url ?? page.url).split('#')[0].slice(0, 512),
+          title: clip(meta?.title ?? page.title, 120),
+          active: page.targetId === (session?.embedded?.activeId ?? session?.activeId),
+          canGoBack: meta?.canGoBack ?? false,
+          canGoForward: meta?.canGoForward ?? false,
+          isLoading: meta?.isLoading ?? false,
+          isDevToolsOpen: meta?.isDevToolsOpen ?? false,
+          dialog: page.dialog
+        }
+      }),
       mocks: mocks.list().length
     }
   }
 
   // ---- 页面基础能力 ----
 
-  const evaluate = async <T = unknown>(pageId: string | undefined, expression: string, byValue = true) => {
+  type FrameNode = {
+    frame: { id: string; parentId?: string; name?: string; url: string }
+    childFrames?: FrameNode[]
+  }
+  const listFrames = async (target: Session, page: Page) => {
+    const { frameTree } = (await target.cdp.send('Page.getFrameTree', {}, page.sessionId)) as {
+      frameTree: FrameNode
+    }
+    const items: { id: string; parentId?: string; name: string; url: string; isMain: boolean }[] = []
+    const walk = (node: FrameNode, isMain: boolean) => {
+      items.push({
+        id: node.frame.id,
+        parentId: node.frame.parentId,
+        name: node.frame.name ?? '',
+        url: node.frame.url.split('#')[0].slice(0, 512),
+        isMain
+      })
+      for (const child of node.childFrames ?? []) walk(child, false)
+    }
+    walk(frameTree, true)
+    return items
+  }
+
+  const resolveFrame = async (target: Session, page: Page, spec?: string) => {
+    if (!spec) return undefined
+    const items = await listFrames(target, page)
+    const term = spec.toLowerCase()
+    const matched =
+      items.find((item) => item.id === spec || item.id.startsWith(spec)) ??
+      items.find((item) => item.name.toLowerCase() === term) ??
+      items.find((item) => item.url.toLowerCase().includes(term))
+    if (!matched) throw problem('FRAME_NOT_FOUND', '找不到匹配的 iframe，请用 page_frames 查看。')
+    let contextId = page.contexts.get(matched.id)
+    if (!contextId) {
+      const world = (await target.cdp
+        .send<{ executionContextId?: number }>(
+          'Page.createIsolatedWorld',
+          { frameId: matched.id, worldName: 'wavelock' },
+          page.sessionId
+        )
+        .catch(() => undefined)) as { executionContextId?: number } | undefined
+      contextId = world?.executionContextId
+    }
+    return { frameId: matched.id, contextId }
+  }
+
+  const evaluate = async <T = unknown>(
+    pageId: string | undefined,
+    expression: string,
+    byValue = true,
+    frame?: string
+  ) => {
     const { session: target, page } = await requirePage(pageId)
-    const result = (await target.cdp.send(
-      'Runtime.evaluate',
-      { expression, returnByValue: byValue, awaitPromise: true, userGesture: true },
-      page.sessionId
-    )) as {
+    const resolvedFrame = await resolveFrame(target, page, frame)
+    const params: Record<string, unknown> = {
+      expression,
+      returnByValue: byValue,
+      awaitPromise: true,
+      userGesture: true
+    }
+    if (resolvedFrame?.contextId) params.contextId = resolvedFrame.contextId
+    const result = (await target.cdp.send('Runtime.evaluate', params, page.sessionId)) as {
       result: { value?: T; objectId?: string; subtype?: string; type?: string; description?: string }
       exceptionDetails?: { text?: string; exception?: { description?: string } }
     }
@@ -551,7 +767,8 @@ const createManagedBrowser = (options: Options) => {
     page: Page,
     objectId: string,
     fn: string,
-    args: unknown[] = []
+    args: unknown[] = [],
+    byValue = true
   ) => {
     const result = (await target.cdp.send(
       'Runtime.callFunctionOn',
@@ -559,18 +776,21 @@ const createManagedBrowser = (options: Options) => {
         objectId,
         functionDeclaration: fn,
         arguments: args.map((value) => ({ value })),
-        returnByValue: true,
+        returnByValue: byValue,
         awaitPromise: true,
         userGesture: true
       },
       page.sessionId
-    )) as { result: { value?: T }; exceptionDetails?: { text?: string } }
+    )) as {
+      result: { value?: T; objectId?: string }
+      exceptionDetails?: { text?: string }
+    }
     if (result.exceptionDetails)
       throw problem('EVAL_ERROR', clip(result.exceptionDetails.text ?? '页面脚本失败', 300))
-    return result.result.value as T
+    return (byValue ? result.result.value : result.result.objectId) as T
   }
 
-  const resolve = async (pageId: string | undefined, spec: Target) => {
+  const resolve = async (pageId: string | undefined, spec: Target & { frame?: string }) => {
     const { session: target, page } = await requirePage(pageId)
     let objectId: string | undefined
     if (spec.ref) {
@@ -584,15 +804,17 @@ const createManagedBrowser = (options: Options) => {
     } else if (spec.selector) {
       const result = await evaluate(
         page.targetId,
-        'document.querySelector(' + JSON.stringify(spec.selector) + ')',
-        false
+        '(' + queryDeep + ')(' + JSON.stringify(spec.selector) + ')',
+        false,
+        spec.frame
       )
       objectId = result.objectId
     } else if (spec.text) {
       const result = await evaluate(
         page.targetId,
         '(' + findByText + ')(' + JSON.stringify(spec.text) + ',' + Boolean(spec.exact) + ')',
-        false
+        false,
+        spec.frame
       )
       objectId = result.objectId
     } else throw problem('INVALID_INPUT', '请提供 ref、selector 或 text 之一。')
@@ -613,6 +835,7 @@ const createManagedBrowser = (options: Options) => {
   const click = async (
     input: Target & {
       page?: string
+      frame?: string
       force?: boolean
       button?: 'left' | 'right' | 'middle'
       clickCount?: number
@@ -654,7 +877,7 @@ const createManagedBrowser = (options: Options) => {
     return { clicked: element, x: Math.round(point.x), y: Math.round(point.y) }
   }
 
-  const fill = async (input: Target & { page?: string; value: string }) => {
+  const fill = async (input: Target & { page?: string; frame?: string; value: string }) => {
     const { target, page, objectId } = await resolve(input.page, input)
     const send = sendTo(target, page)
     const prepared = await callOn<{ kind: string; checked?: boolean; value?: string }>(
@@ -695,7 +918,7 @@ const createManagedBrowser = (options: Options) => {
     return { filled: prepared.kind }
   }
 
-  const press = async (input: Partial<Target> & { page?: string; key: string }) => {
+  const press = async (input: Partial<Target> & { page?: string; frame?: string; key: string }) => {
     let target: Session
     let page: Page
     if (input.ref || input.selector || input.text) {
@@ -712,27 +935,193 @@ const createManagedBrowser = (options: Options) => {
     return { pressed: input.key }
   }
 
-  const snapshot = async (input: { page?: string; interactiveOnly?: boolean; maxNodes?: number }) => {
-    const { session: target, page } = await requirePage(input.page)
-    const { nodes } = (await target.cdp.send('Accessibility.getFullAXTree', {}, page.sessionId)) as {
-      nodes: AxNode[]
+  const hover = async (input: Target & { page?: string; frame?: string }) => {
+    const { target, page, objectId } = await resolve(input.page, input)
+    const point = await center(target, page, objectId)
+    await sendTo(target, page)('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y })
+    const element = await callOn<string>(target, page, objectId, describeElement).catch(() => '')
+    return { hovered: element, x: Math.round(point.x), y: Math.round(point.y) }
+  }
+
+  const drag = async (input: {
+    page?: string
+    frame?: string
+    from: Target
+    to?: Target
+    dx?: number
+    dy?: number
+    steps?: number
+  }) => {
+    const source = await resolve(input.page, { ...input.from, frame: input.frame })
+    const { target, page } = source
+    const start = await center(target, page, source.objectId)
+    let end: { x: number; y: number }
+    if (input.to) {
+      const dest = await resolve(page.targetId, { ...input.to, frame: input.frame })
+      end = await center(target, page, dest.objectId)
+    } else if (input.dx !== undefined || input.dy !== undefined) {
+      end = { x: start.x + (input.dx ?? 0), y: start.y + (input.dy ?? 0) }
+    } else {
+      throw problem('INVALID_INPUT', '请提供目标元素 to 或拖拽偏移量 dx / dy。')
     }
-    const tree = formatTree(nodes, {
-      maxNodes: Math.min(input.maxNodes ?? 300, limit.snapshotNodes),
-      interactiveOnly: input.interactiveOnly ?? false
+    const send = sendTo(target, page)
+    const steps = Math.min(40, Math.max(2, input.steps ?? 10))
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x, y: start.y })
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: start.x,
+      y: start.y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1
     })
+    for (let i = 1; i <= steps; i++) {
+      const ratio = i / steps
+      await send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: start.x + (end.x - start.x) * ratio,
+        y: start.y + (end.y - start.y) * ratio,
+        button: 'left',
+        buttons: 1
+      })
+      await delay(16)
+    }
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: end.x,
+      y: end.y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1
+    })
+    const element = await callOn<string>(target, page, source.objectId, describeElement).catch(() => '')
+    return {
+      dragged: element,
+      from: { x: Math.round(start.x), y: Math.round(start.y) },
+      to: { x: Math.round(end.x), y: Math.round(end.y) }
+    }
+  }
+
+  const scroll = async (
+    input: Partial<Target> & {
+      page?: string
+      frame?: string
+      dx?: number
+      dy?: number
+      position?: 'top' | 'bottom' | 'intoView'
+    }
+  ) => {
+    const hasTarget = Boolean(input.ref || input.selector || input.text)
+    if (hasTarget) {
+      const { target, page, objectId } = await resolve(input.page, input)
+      return callOn<{ scrollX: number; scrollY: number; maxScrollX: number; maxScrollY: number }>(
+        target,
+        page,
+        objectId,
+        scrollElement,
+        [input.dx ?? 0, input.dy ?? 0, input.position ?? '']
+      )
+    }
+    const result = await evaluate<{
+      scrollX: number
+      scrollY: number
+      maxScrollX: number
+      maxScrollY: number
+    }>(
+      input.page,
+      '(' +
+        scrollElement +
+        ').call(document.scrollingElement || document.documentElement,' +
+        JSON.stringify(input.dx ?? 0) +
+        ',' +
+        JSON.stringify(input.dy ?? 0) +
+        ',' +
+        JSON.stringify(input.position ?? '') +
+        ')',
+      true,
+      input.frame
+    )
+    return result.value
+  }
+
+  const upload = async (input: Target & { page?: string; frame?: string; files: string[] }) => {
+    const resolved: string[] = []
+    for (const file of input.files) {
+      const full = resolvePath(file)
+      const info = await stat(full).catch(() => undefined)
+      if (!info) throw problem('FILE_NOT_FOUND', '找不到要上传的文件：' + file)
+      if (!info.isFile()) throw problem('INVALID_FILE', '上传路径必须是文件：' + file)
+      resolved.push(full)
+    }
+    const { target, page, objectId } = await resolve(input.page, input)
+    const fileInputId = await callOn<string | undefined>(target, page, objectId, resolveFileInput, [], false)
+    if (!fileInputId)
+      throw problem(
+        'NOT_FILE_INPUT',
+        '找不到对应的 <input type="file">，请定位到文件输入框或其外层上传容器。'
+      )
+    await sendTo(target, page)('DOM.setFileInputFiles', { files: resolved, objectId: fileInputId })
+    return { uploaded: resolved.map((item) => basename(item)), count: resolved.length }
+  }
+
+  const frames = async (input: { page?: string }) => {
+    const { session: target, page } = await requirePage(input.page)
+    return { page: page.targetId, items: await listFrames(target, page) }
+  }
+
+  const snapshot = async (input: {
+    page?: string
+    frame?: string
+    interactiveOnly?: boolean
+    maxNodes?: number
+  }) => {
+    const { session: target, page } = await requirePage(input.page)
+    const maxNodes = Math.min(input.maxNodes ?? 300, limit.snapshotNodes)
+    const interactiveOnly = input.interactiveOnly ?? false
+    const resolvedFrame = await resolveFrame(target, page, input.frame)
+    const { nodes } = (await target.cdp.send(
+      'Accessibility.getFullAXTree',
+      resolvedFrame ? { frameId: resolvedFrame.frameId } : {},
+      page.sessionId
+    )) as { nodes: AxNode[] }
+    const tree = formatTree(nodes, { maxNodes, interactiveOnly })
+    const parts = tree.text ? [tree.text] : []
+    let totalNodes = tree.nodes
+    let truncated = tree.truncated
+    if (!resolvedFrame && !truncated) {
+      const allFrames = await listFrames(target, page).catch(() => [])
+      for (const child of allFrames.filter((item) => !item.isMain)) {
+        const remaining = maxNodes - totalNodes
+        if (remaining <= 0) {
+          truncated = true
+          break
+        }
+        const childAx = (await target.cdp
+          .send<{ nodes: AxNode[] }>('Accessibility.getFullAXTree', { frameId: child.id }, page.sessionId)
+          .catch(() => undefined)) as { nodes: AxNode[] } | undefined
+        if (!childAx?.nodes?.length) continue
+        const sub = formatTree(childAx.nodes, { maxNodes: remaining, interactiveOnly })
+        if (!sub.text) continue
+        parts.push('[iframe ' + (child.name || child.url || child.id) + ']\n' + sub.text)
+        totalNodes += sub.nodes
+        if (sub.truncated) truncated = true
+      }
+    }
     return {
       page: page.targetId,
       url: page.url.split('#')[0].slice(0, 512),
       title: clip(page.title, 120),
       dialog: page.dialog,
-      ...tree
+      text: parts.join('\n'),
+      nodes: totalNodes,
+      truncated
     }
   }
 
   const waitFor = async (
     input: {
       page?: string
+      frame?: string
       selector?: string
       text?: string
       url?: string
@@ -749,20 +1138,24 @@ const createManagedBrowser = (options: Options) => {
     const probe = async () => {
       if (input.url && !page.url.includes(input.url)) return false
       if (input.load) {
-        const ready = await evaluate<string>(page.targetId, 'document.readyState').catch(() => ({
-          value: 'loading'
-        }))
+        const ready = await evaluate<string>(page.targetId, 'document.readyState', true, input.frame).catch(
+          () => ({ value: 'loading' })
+        )
         if (ready.value !== 'complete') return false
       }
       if (input.networkIdle && (page.recorder.inflight > 0 || Date.now() - page.recorder.lastActivity < 500))
         return false
       if (input.selector || input.text) {
         const expression = input.selector
-          ? '(() => { const el = document.querySelector(' +
+          ? '(() => { const el = (' +
+            queryDeep +
+            ')(' +
             JSON.stringify(input.selector) +
             '); return !!el && el.getClientRects().length > 0 })()'
           : '!!(' + findByText + ')(' + JSON.stringify(input.text) + ', false)'
-        const found = await evaluate<boolean>(page.targetId, expression).catch(() => ({ value: false }))
+        const found = await evaluate<boolean>(page.targetId, expression, true, input.frame).catch(() => ({
+          value: false
+        }))
         if (Boolean(found.value) === Boolean(input.gone)) return false
       }
       return true
@@ -903,8 +1296,8 @@ const createManagedBrowser = (options: Options) => {
     return { total: items.length, lastSeq: consoleSeq, items: items.slice(-(input.limit ?? 50)) }
   }
 
-  const evalScript = async (input: { page?: string; expression: string }) => {
-    const result = await evaluate(input.page, input.expression)
+  const evalScript = async (input: { page?: string; frame?: string; expression: string }) => {
+    const result = await evaluate(input.page, input.expression, true, input.frame)
     const text =
       result.value === undefined
         ? (result.description ?? result.type ?? 'undefined')
@@ -1041,9 +1434,182 @@ const createManagedBrowser = (options: Options) => {
   const clearProfile = async (name: string) => {
     if (!profileName.test(name))
       throw problem('INVALID_PROFILE', '资料名只能包含字母、数字、下划线和短横线。')
-    if (session?.profile === name) throw problem('PROFILE_IN_USE', '请先关闭使用该资料的托管浏览器。')
+    if (session?.profile === name) throw problem('PROFILE_IN_USE', '请先关闭使用该资料的调试浏览器。')
+    await clearEmbeddedProfile(name).catch(() => undefined)
     await rm(join(profilesDir, name), { recursive: true, force: true, maxRetries: 3 })
     return { cleared: name }
+  }
+
+  /** 读取当前会话的所有 Cookie（含 HttpOnly）与当前页 Storage。 */
+  const exportSessionState = async (target: Session) => {
+    let cookies: SyncCookie[] = []
+    if (target.embedded) {
+      const list = await target.embedded.session.cookies.get({}).catch(() => [])
+      cookies = fromElectronCookies(list)
+    } else {
+      const activePage = target.activeId ? target.pages.get(target.activeId) : [...target.pages.values()][0]
+      cookies = await readCookiesFromCdp(target.cdp, activePage?.sessionId)
+    }
+    const activePage = target.activeId ? target.pages.get(target.activeId) : [...target.pages.values()][0]
+    const storage = activePage ? await captureOriginStorage(target.cdp, activePage.sessionId) : undefined
+    const rawUrl = activePage?.url ?? ''
+    const activeHttpUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : undefined
+    return { cookies, storage, activeHttpUrl }
+  }
+
+  /** 将 Cookie 注入目标会话。 */
+  const importCookiesToSession = async (target: Session, cookies: SyncCookie[]) => {
+    if (!cookies.length) return 0
+    if (target.embedded) {
+      let count = 0
+      for (const item of cookies) {
+        const ok = await target.embedded.session.cookies
+          .set(toElectronCookieDetails(item))
+          .then(() => true)
+          .catch(() => false)
+        if (ok) count++
+      }
+      return count
+    }
+    const activePage = target.activeId ? target.pages.get(target.activeId) : [...target.pages.values()][0]
+    return writeCookiesToCdp(target.cdp, cookies, activePage?.sessionId)
+  }
+
+  /** 在内置 Chromium 与外置 Chrome/Edge 之间无缝切换，自动迁移全部 Cookie 与当前页 Storage。 */
+  const switchEngine = async (input: {
+    target: 'embedded' | 'external'
+    channel?: 'auto' | 'chrome' | 'edge'
+    proxyPort?: number
+  }) => {
+    const current = session
+    const profile = current?.profile ?? 'default'
+    const proxyPort = input.proxyPort ?? current?.proxyPort
+    const bypass = current?.bypass ?? []
+    if (current && current.engine === input.target) {
+      await show()
+      return { cookies: 0, storage: false, channel: current.channel, state: state() }
+    }
+    const exported = current
+      ? await exportSessionState(current)
+      : { cookies: [], storage: undefined, activeHttpUrl: undefined }
+    if (current) await close()
+
+    const channel: LaunchChannel =
+      input.target === 'embedded'
+        ? 'embedded'
+        : input.channel === 'chrome' || input.channel === 'edge'
+          ? input.channel
+          : 'external'
+
+    // 先不传 startUrl 启动目标内核，确保 Cookie 先注入再打开页面，避免首次请求因未带登录态被重定向到登录页
+    await launch({
+      profile,
+      channel,
+      proxyPort,
+      bypass,
+      width: 1280,
+      height: 860
+    })
+    const next = requireSession()
+    const syncedCookies = await importCookiesToSession(next, exported.cookies)
+    let syncedStorage = false
+    const targetUrl = exported.storage?.url ?? exported.activeHttpUrl
+    if (targetUrl) {
+      const firstPage = next.activeId ? next.pages.get(next.activeId) : [...next.pages.values()][0]
+      if (firstPage) {
+        await navigate({ page: firstPage.targetId, url: targetUrl }).catch(() => undefined)
+        if (exported.storage) {
+          syncedStorage = await applyOriginStorage(next.cdp, firstPage.sessionId, exported.storage)
+          if (syncedStorage) {
+            await navigate({ page: firstPage.targetId, action: 'reload' }).catch(() => undefined)
+          }
+        }
+      }
+    }
+    return { cookies: syncedCookies, storage: syncedStorage, channel: next.channel, state: state() }
+  }
+
+  const refreshProxy = async () => {
+    const target = session
+    if (!target?.embedded || !target.proxyPort) return
+    const pacInfo = options.getPacInfo ? await options.getPacInfo(target.proxyPort) : undefined
+    target.upstreamProxy = pacInfo?.upstreamProxy ?? null
+    await target.embedded.refreshProxy({
+      proxyPort: target.proxyPort,
+      pacUrl: pacInfo?.pacUrl,
+      bypass: target.bypass
+    })
+    options.onChange()
+  }
+
+  const still = async (surface: Surface) => (await session?.embedded?.still(surface)) ?? null
+
+  const setViewport = (surface: Surface, visible: boolean, bounds?: Bounds) => {
+    session?.embedded?.setViewport(surface, visible, bounds)
+  }
+
+  const detach = async () => {
+    const target = requireSession()
+    if (!target.embedded) throw problem('NOT_EMBEDDED', '现在已经是本机的 Chrome / Edge。')
+    await target.embedded.detach()
+  }
+
+  const dock = () => {
+    session?.embedded?.dock()
+  }
+
+  const uiControl = async (
+    action: 'back' | 'forward' | 'reload' | 'devTools' | 'newTab' | 'selectTab' | 'closeTab' | 'navigate',
+    value?: string
+  ) => {
+    const target = requireSession()
+    if (!target.embedded) {
+      if (action === 'navigate' && value) {
+        const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value.trim())
+          ? value.trim()
+          : 'https://' + value.trim()
+        await navigate({ url: normalized })
+      } else if (action === 'newTab') {
+        await tabs({ action: 'new', url: value })
+      } else if (action === 'selectTab' && value) {
+        await tabs({ action: 'select', id: value })
+      } else if (action === 'closeTab' && value) {
+        await tabs({ action: 'close', id: value })
+      } else if (action === 'reload') {
+        await navigate({ action: 'reload' })
+      } else if (action === 'back') {
+        await navigate({ action: 'back' })
+      } else if (action === 'forward') {
+        await navigate({ action: 'forward' })
+      }
+      return
+    }
+    switch (action) {
+      case 'back':
+        target.embedded.goBack()
+        break
+      case 'forward':
+        target.embedded.goForward()
+        break
+      case 'reload':
+        target.embedded.reload()
+        break
+      case 'devTools':
+        target.embedded.toggleDevTools()
+        break
+      case 'newTab':
+        await target.embedded.createTab(value)
+        break
+      case 'selectTab':
+        if (value) target.embedded.activateTab(value)
+        break
+      case 'closeTab':
+        if (value) target.embedded.closeTab(value)
+        break
+      case 'navigate':
+        if (value) await target.embedded.navigateActive(value)
+        break
+    }
   }
 
   return {
@@ -1051,10 +1617,22 @@ const createManagedBrowser = (options: Options) => {
     show,
     close,
     state,
+    switchEngine,
+    refreshProxy,
+    setViewport,
+    still,
+    detach,
+    dock,
+    uiControl,
     snapshot,
+    frames,
     click,
     fill,
     press,
+    hover,
+    drag,
+    scroll,
+    upload,
     waitFor,
     navigate,
     screenshot,
@@ -1078,10 +1656,17 @@ const createManagedBrowser = (options: Options) => {
       mocks.dispose()
       const target = session
       if (target) {
-        target.cdp.send('Browser.close', {}, undefined, 1000).catch(() => undefined)
-        setTimeout(() => {
-          if (target.child.exitCode === null) target.child.kill()
-        }, 1500).unref()
+        if (target.embedded) {
+          target.embedded.close()
+        } else {
+          target.cdp.send('Browser.close', {}, undefined, 1000).catch(() => undefined)
+          const child = target.child
+          if (child) {
+            setTimeout(() => {
+              if (child.exitCode === null) child.kill()
+            }, 1500).unref()
+          }
+        }
         cleanup(target)
       }
     }

@@ -7,6 +7,7 @@ import { fieldCommand, type ResponseEdit } from '@/module/response'
 import { httpsCommand, type HttpsState } from '@/module/https'
 import { limit } from '@/config/limit'
 import { mutationSchema, type Rule } from '@/module/rule'
+import { traceCommand, type Trace, type TraceBody, type TraceState } from '@/module/trace'
 import type { Result } from '@/type/result'
 import type { Traffic, TrafficDetail, DetailSide } from '@/type/traffic'
 
@@ -18,71 +19,81 @@ const commandSchema = z.union([
     isAutomatic: z.boolean().optional(),
     resumeHttps: z.boolean().optional()
   }),
-  z.object({ kind: z.literal('start'), url: z.string().max(limit.urlChars) }),
   z.object({
-    kind: z.enum([
-      'stopProxy',
-      'openProject',
-      'openExtension',
-      'demo',
-      'stop',
-      'show',
-      'devTools',
-      'reload',
-      'clear',
-      'pause',
-      'forget',
-      'disconnect',
-      'interfaces',
-      'clearOverrides'
-    ])
+    kind: z.enum(['stopProxy', 'openProject', 'openExtension', 'clear', 'pause', 'clearOverrides'])
   }),
-  z.object({ kind: z.literal('managed'), action: z.enum(['open', 'show', 'close']) }),
-  z.object({ kind: z.literal('connect'), address: z.ipv4() }),
+  z.object({
+    kind: z.literal('managed'),
+    action: z.enum([
+      'open',
+      'show',
+      'close',
+      'detach',
+      'dock',
+      'back',
+      'forward',
+      'reload',
+      'devTools',
+      'newTab',
+      'selectTab',
+      'closeTab',
+      'navigate',
+      'switchEngine',
+      'viewport'
+    ]),
+    url: z.string().max(limit.urlChars).optional(),
+    tabId: z.string().max(128).optional(),
+    engine: z.enum(['embedded', 'external']).optional(),
+    channel: z.enum(['auto', 'chrome', 'edge']).optional(),
+    profile: z
+      .string()
+      .regex(/^[\w-]{1,32}$/)
+      .optional(),
+    surface: z.enum(['embedded', 'detached']).optional(),
+    visible: z.boolean().optional(),
+    bounds: z
+      .object({
+        x: z.number().min(0).max(16384),
+        y: z.number().min(0).max(16384),
+        width: z.number().min(0).max(16384),
+        height: z.number().min(0).max(16384)
+      })
+      .optional()
+  }),
   mutationSchema,
   fieldCommand,
   z.object({ kind: z.literal('https'), operation: httpsCommand }),
+  z.object({ kind: z.literal('trace'), operation: traceCommand }),
   z.object({ kind: z.literal('window'), action: z.enum(['maximize', 'minimize', 'close']) })
 ])
 
 export type Command = z.infer<typeof commandSchema>
 
-type Target = {
-  /** 当前调试目标的完整网址 */
-  url: string
-  /** 内置示例有独立的规则空间 */
-  isDemo: boolean
-  /** 仅回环地址支持手机共享 */
-  isLocal: boolean
-  /** 关闭目标窗口后仍可检查之前的请求 */
-  hasWindow: boolean
-  /** 仅反映当前调试目标的开发者工具状态 */
-  isDevToolsOpen: boolean
-}
-
+/** Wi-Fi 代理的配对状态 */
 export type Mobile = {
   /** 二维码图片，仅在等待配对时提供 */
   qr: string
-  /** 本次共享的局域网来源，不含配对信息 */
+  /** 本次监听的局域网来源，不含配对信息 */
   origin: string
-  /** 本次共享已有一台浏览器成功配对 */
+  /** 已有一台手机成功配对 */
   isPaired: boolean
 }
 
 export type Snapshot = {
-  /** 可选的独立调试窗口 */
-  target: Target | null
   /** 暂停新增记录，不影响规则 */
   isPaused: boolean
   /** 桌面主窗口是否最大化 */
   isMaximized: boolean
-  /** 按使用时间倒序排列的站点来源 */
-  recent: string[]
-  /** 可由用户选定的私网网卡 */
+  /** Wi-Fi 代理可以选用的私网网卡 */
   addresses: { name: string; ip: string }[]
-  /** 未开启共享时为 null */
-  mobile: Mobile | null
-  /** 环境与本机代理不依赖独立窗口。 */
+  /** 已连接的 USB 真机调试会话 */
+  usb?: {
+    serial: string
+    model: string
+    proxyPort: number
+    forwardedPorts: number[]
+    upstreamProxy: string | null
+  } | null
   profiles: { id: string; name: string; count: number }[]
   activeId: string
   /** 仅包含 HTTPS 调试站点与公开指纹。 */
@@ -95,6 +106,8 @@ export type Snapshot = {
     isRunning: boolean
     port: number
     isRecordingAll: boolean
+    /** 自动抓取命中规则的网页日志 */
+    isWatchingPages: boolean
     extension: 'rules' | 'https' | null
   }
   /** 当前环境的所有规则 */
@@ -104,8 +117,30 @@ export type Snapshot = {
   rules: Rule[]
   /** 仅在内存生效、到期自动撤销的临时规则段，前置于当前环境 */
   overrides?: { id: string; label: string; expiresAt: number; count: number }[]
-  /** 本机 Chrome/Edge 托管会话，未启动时为 null */
-  managed?: { profile: string; pages: number; proxyPort: number | null; mocks: number } | null
+  /** 调试浏览器会话（支持内置可嵌入/分离 Chromium 及外置 Chrome/Edge），未启动时为 null */
+  managed?: {
+    profile: string
+    engine: 'embedded' | 'external'
+    channel: string
+    docked: boolean
+    pages: number
+    activePage?: string
+    tabs: {
+      id: string
+      url: string
+      title: string
+      active: boolean
+      canGoBack: boolean
+      canGoForward: boolean
+      isLoading: boolean
+      isDevToolsOpen: boolean
+    }[]
+    proxyPort: number | null
+    upstreamProxy: string | null
+    mocks: number
+  } | null
+  /** 操作录制，内容按需读取 */
+  trace: TraceState
   /** 由旧到新的会话摘要，不含正文 */
   requests: Traffic[]
   /** 本机服务提示，无消息时为空字符串 */
@@ -119,10 +154,12 @@ export type Update = Omit<Snapshot, 'rules' | 'ruleText' | 'responseEdits'> & {
   responseEdits?: ResponseEdit[]
 }
 
+export type Still = { image: string; width: number; height: number }
 export type Desktop = {
   /** 仅本地工作台可以授权和响应 Agent 操作。 */
   mcp: (input: AgentControl) => Promise<Result<AgentState>>
   onMcp: (handler: (event: AgentEvent) => void) => () => void
+  onUsb: (handler: (event: import('@/module/debug').UsbInspectEventInfo) => void) => () => void
   /** 获取初始快照，支持重载桌面界面 */
   snapshot: () => Promise<Result<Snapshot>>
   /** 执行一项已声明的桌面动作 */
@@ -135,6 +172,12 @@ export type Desktop = {
   inspect: (input: Inspection) => Promise<Result<NativeHit[]>>
   /** 按请求标识读取详情 */
   detail: (id: string, side?: DetailSide) => Promise<Result<TrafficDetail>>
+  /** 读取一份录制的时间线 */
+  trace: (id: string) => Promise<Result<Trace & { folder: string }>>
+  /** 读取录制中一个事件的正文和截图 */
+  traceDetail: (id: string, event: string) => Promise<Result<{ body?: TraceBody; shot?: string }>>
+  /** 内置浏览器当前画面。弹窗盖住网页时用它垫底，避免露出空白。 */
+  still: (surface: 'embedded' | 'detached') => Promise<Result<Still | null>>
   /** 订阅活动会话，返回解除订阅函数 */
   subscribe: (onChange: (state: Update) => void) => () => void
 }

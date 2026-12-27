@@ -2,12 +2,12 @@
   <Dialog
     class="view--agent-dialog"
     title="Agent 接入"
-    hint="通过本机 MCP 连接当前工作台。仅在可信客户端使用此配置。关闭接入会同时取消启动授权。"
+    hint="让 Codex、Claude Code 等 Agent 通过 MCP 使用 WAVELOCK。只在你信任的客户端里使用这份配置。选择「关闭」会同时取消启动时自动接入。"
     @close="emit('close')"
   >
     <section class="access">
       <div class="heading">
-        <span>MCP 权限</span>
+        <span>Agent 权限</span>
         <div
           class="segments"
           aria-label="Agent 权限"
@@ -109,16 +109,16 @@ const content = computed(() => clientConfig(props.info.config)[format.value])
 const instruction = computed(
   () =>
     ({
-      codex: '在 PowerShell 运行，然后新开 Codex 会话。',
+      codex: '在 PowerShell 运行这条命令，然后新开一个 Codex 会话。',
       toml: '添加到 Codex 的 config.toml。',
-      json: '添加到客户端的 MCP 配置中。'
+      json: '添加到客户端的 MCP 配置里。'
     })[format.value]
 )
 const message = computed(() => {
   const { mode, counts } = props.info
-  if (mode === 'off') return 'MCP 已关闭。选择只读或可操作，已配置的客户端即可连接。'
-  if (mode === 'read') return counts.read + ' 个查询工具 · 可查看规则和完整请求，读取规则原文需确认。'
-  return counts.total + ' 个工具 · 可编辑规则和操作工作台，敏感操作需确认。'
+  if (mode === 'off') return '已关闭。选择「只读」或「可操作」后，配置过的客户端就能连接。'
+  if (mode === 'read') return counts.read + '  个查询工具，可以查看规则和完整请求。读取规则原文需要你确认。'
+  return counts.total + '  个工具，可以编辑规则和操作 WAVELOCK。敏感操作需要你确认。'
 })
 </script>
 <style lang="less" scoped>
@@ -137,19 +137,19 @@ const message = computed(() => {
   .segments {
     display: flex;
     background: var(--soft);
-    border-radius: 9px;
+    border-radius: 6px;
     padding: 3px;
     gap: 1px;
+    .segment-mark(6px);
     .item {
       .action();
+      position: relative;
       min-height: 26px;
-      border-radius: 7px;
+      border-radius: 6px;
       padding: 3px 11px;
       color: var(--muted);
       &[aria-pressed='true'] {
-        background: var(--paper);
-        color: var(--ink);
-        box-shadow: var(--segment-shadow);
+        .segment-active();
       }
     }
   }
@@ -180,12 +180,11 @@ const message = computed(() => {
     background: var(--soft);
     margin: 12px 0;
     padding: 12px;
-    border-radius: 10px;
+    border-radius: 8px;
     font: 12px/1.65 var(--mono);
     color: var(--ink);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    user-select: text;
     max-height: min(26vh, 195px);
     overflow: auto;
   }

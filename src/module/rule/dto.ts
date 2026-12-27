@@ -2,10 +2,10 @@
 import type { NativeRow } from './native'
 import { z } from 'zod'
 import { limit } from '@/config/limit'
-import { parseAddress } from '@/tool/address'
 import { parsePattern, parseEndpoint, parseDestination, formatEndpoint } from './address'
 
-const demoSite = '@demo'
+/** 早期版本的内置示例用这个标记代替域名，读取时换成普通域名。 */
+const oldDemo = { site: '@demo', scope: 'demo', host: 'demo.wavelock.test' }
 const routeSchema = z
   .string()
   .trim()
@@ -21,7 +21,7 @@ const siteSchema = z
   .string()
   .trim()
   .transform((value, ctx) => {
-    if (value === demoSite) return value
+    if (value === oldDemo.site) return oldDemo.host
     const pattern = parsePattern(value)
     if (pattern && pattern.pathname === '/') return pattern.site
     ctx.addIssue({ code: 'custom', message: '请输入域名或网址，不包含账号、查询参数或片段。' })
@@ -151,19 +151,22 @@ const mutationSchema = z.union([
   z.object({ kind: z.literal('createProfile'), name: profileName, isCopy: z.boolean() }),
   z.object({ kind: z.literal('renameProfile'), name: profileName }),
   z.object({ kind: z.enum(['selectProfile', 'deleteProfile']), id: z.string().uuid() }),
-  z.object({ kind: z.literal('configure'), port: portSchema, isRecordingAll: z.boolean() })
+  z.object({
+    kind: z.literal('configure'),
+    port: portSchema,
+    isRecordingAll: z.boolean(),
+    isWatchingPages: z.boolean().optional()
+  })
 ])
 
-const recentSchema = z
-  .array(z.string().refine((value) => parseAddress(value)?.origin === value))
-  .max(limit.recent)
 const settingsSchema = z
   .object({
-    recent: recentSchema,
     profiles: z.array(profileSchema).min(1).max(limit.profiles),
     activeId: z.string().uuid(),
     port: portSchema,
-    isRecordingAll: z.boolean()
+    isRecordingAll: z.boolean(),
+    /** 自动抓取命中规则的网页日志，没有保存过时默认开启 */
+    isWatchingPages: z.boolean().optional()
   })
   .refine(
     (value) =>
@@ -174,7 +177,6 @@ const settingsSchema = z
 
 /** 旧版路径规则只用于首次读取，升级不会修改旧版文件。 */
 const legacySchema = z.object({
-  recent: recentSchema,
   rules: z
     .array(
       z.object({
@@ -193,4 +195,4 @@ export type Rule = Omit<z.infer<typeof ruleSchema>, 'action'> & {
 export type Profile = Omit<z.infer<typeof profileSchema>, 'rules'> & { rules: Rule[] }
 export type Mutation = z.infer<typeof mutationSchema>
 export type Settings = Omit<z.infer<typeof settingsSchema>, 'profiles'> & { profiles: Profile[] }
-export { ruleSchema, settingsSchema, mutationSchema, jsonSchema, demoSite, legacySchema, portSchema }
+export { ruleSchema, settingsSchema, mutationSchema, jsonSchema, oldDemo, legacySchema, portSchema }

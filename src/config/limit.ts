@@ -18,6 +18,8 @@ export const limit = {
   downloadBytes: 24 * 1024 * 1024,
   /** 单个转发请求的超时时间 */
   timeoutMs: 30_000,
+  /** 单次正则匹配、替换或规则脚本的耗时上限。这些操作会占住主进程，电脑繁忙时正常表达式也可能需要近百毫秒。 */
+  ruleMs: 250,
   /** 界面刷新的最短间隔 */
   refreshMs: 80,
   /** 没有继续操作时，临时提示保留的毫秒数 */
@@ -35,9 +37,7 @@ export const limit = {
   /** 本机代理的初始端口，用户可以在接入页调整 */
   proxyPort: 8899,
   /** 代理同时保留的入站连接上限 */
-  proxyConnections: 256,
-  /** 最近使用的站点数量 */
-  recent: 5,
+  proxyConnections: 1024,
   /** 单个网址的字符上限 */
   urlChars: 4096,
   /** 同时生效的临时规则段数 */
@@ -48,8 +48,18 @@ export const limit = {
   mocks: 32,
   /** 托管浏览器保留的控制台消息数 */
   consoleEntries: 500,
+  /** 控制台汇总的网页日志数，以及同时接收日志的网页数 */
+  pageLogs: 2000,
+  pages: 32,
   /** 单次等待的最长时间，低于 MCP 管道的超时 */
   waitMs: 45_000,
   /** 页面快照返回的最多节点数 */
-  snapshotNodes: 600
+  snapshotNodes: 600,
+  /** 单份录制的时长、事件数、正文总量和截图数，到达时长或事件上限时自动停止并保存 */
+  traceMs: 30 * 60_000,
+  traceEvents: 5000,
+  traceBytes: 200 * 1024 * 1024,
+  traceShots: 400,
+  /** 录制里单份正文保留的字符数 */
+  traceBodyChars: 1024 * 1024
 } as const

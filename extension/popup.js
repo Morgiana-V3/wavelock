@@ -36,7 +36,7 @@ const showSync = async () => {
   statusLabel.classList.toggle('is-active', ready)
   hint.textContent = ready
     ? '规则和 HTTPS 范围会自动同步，刷新原网页即可。结束时点「断开并恢复」。'
-    : '先启动同端口的 WAVELOCK 代理。使用旧版桌面端时可点「手动刷新」。'
+    : '先启动同端口的 WAVELOCK 代理。仍未同步时，可以点「手动刷新」。'
 }
 
 const update = () => {

@@ -26,7 +26,7 @@ type Start = {
   method: string
   headers: Fields
   body?: PreviewSource
-  isDemo?: boolean
+  isPhone?: boolean
   startedAt?: number
 }
 
@@ -44,6 +44,8 @@ type Finish = {
 }
 
 type Side = 'request' | 'response'
+/** 录制按记录的先后顺序跟踪请求 */
+type Observer = (kind: 'start' | 'finish', summary: Traffic) => void
 type Entry = { summary: Traffic; detail: TrafficDetail; stored: Set<Side> }
 
 /** 复制到调用方自己的详情对象，避免大正文被摘要或其他标签持有。 */
@@ -60,6 +62,7 @@ const createCapture = (onChange: () => void) => {
   const flows = new Map<string, Flow>()
   const entries = new Map<string, Entry>()
   let isPaused = false
+  const observers = new Set<Observer>()
   const storeFrame = (id: string, item: Frame) => {
     if (!entries.has(id) || isPaused) return
     const list = frames.get(id) ?? []
@@ -111,7 +114,7 @@ const createCapture = (onChange: () => void) => {
       id,
       source: request.source,
       style: request.style,
-      isDemo: request.isDemo,
+      ...(request.isPhone && { isPhone: true }),
       method: request.method,
       url: address(request.url),
       resource: getResource(request.type),
@@ -135,6 +138,7 @@ const createCapture = (onChange: () => void) => {
     const entry: Entry = { summary, detail, stored: new Set() }
     entries.set(id, entry)
     if (request.body) store(entry, 'request', request.body, requestHeaders['content-type'] ?? '')
+    for (const observer of observers) observer('start', summary)
     onChange()
     return id
   }
@@ -185,6 +189,7 @@ const createCapture = (onChange: () => void) => {
       response.body ?? '',
       detail.responseHeaders['content-type'] ?? response.type ?? ''
     )
+    for (const observer of observers) observer('finish', summary)
     onChange()
   }
 
@@ -196,6 +201,10 @@ const createCapture = (onChange: () => void) => {
 
   return {
     start,
+    observe: (observer: Observer) => {
+      observers.add(observer)
+      return () => observers.delete(observer)
+    },
     style: (id: string, style: Traffic['style']) => {
       const entry = entries.get(id)
       if (entry && style) entry.summary.style = style
@@ -231,11 +240,8 @@ const createCapture = (onChange: () => void) => {
     loadDetail,
     /** 仅用于同步字段编辑，超出可编辑阈值的正文由 loadDetail 按需读取。 */
     getDetail: (id: string) => entries.get(id)?.detail,
-    clear: (keepProxy = false) => {
-      for (const [id, entry] of entries) {
-        if (keepProxy && (entry.summary.source === 'proxy' || entry.summary.source === 'managed')) continue
-        discard(id)
-      }
+    clear: () => {
+      for (const id of entries.keys()) discard(id)
       onChange()
     }
   }

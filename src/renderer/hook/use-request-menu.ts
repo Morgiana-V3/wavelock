@@ -2,8 +2,10 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDownWideNarrow,
+  ArrowUpDown,
   ArrowUpNarrowWide,
   Check,
+  CirclePause,
   Clock3,
   Download,
   EyeOff,
@@ -16,6 +18,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RotateCw,
   ScanSearch,
   ShieldCheck,
   SlidersHorizontal,
@@ -90,7 +93,7 @@ const useRequestMenu = (options: Options) => {
   }
   const listMenu = (event: MouseEvent, column?: Column) => {
     const paused = state.value?.isPaused
-    const hasSession = paused || state.value?.target || state.value?.proxy.isRunning
+    const hasSession = paused || state.value?.proxy.isRunning
     const setSort = (direction: 1 | -1): MenuItem => ({
       label: column?.label + (direction === 1 ? '升序' : '降序'),
       icon:
@@ -225,9 +228,10 @@ const useRequestMenu = (options: Options) => {
         moreCopies(row),
         !tunnel && {
           label: row.status === 101 ? '查看消息帧' : '编辑并重放',
+          icon: row.status === 101 ? ArrowUpDown : RotateCw,
           run: () => options.debug(row, row.status === 101 ? 'frames' : 'compose')
         },
-        !tunnel && { label: '设置断点', run: () => options.debug(row, 'pause') }
+        !tunnel && { label: '设置断点', icon: CirclePause, run: () => options.debug(row, 'pause') }
       ],
       [
         {
@@ -259,7 +263,7 @@ const useRequestMenu = (options: Options) => {
             checking.value = row
           }
         },
-        tunnel && { label: '配置此站点的 HTTPS', icon: ShieldCheck, run: () => openSites(row.url) },
+        tunnel && { label: '把此站点加入 HTTPS 范围', icon: ShieldCheck, run: () => openSites(row.url) },
         primary && {
           label: '编辑命中规则',
           icon: Pencil,

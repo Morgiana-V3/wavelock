@@ -7,13 +7,16 @@
       :agent-mode="info?.mode"
       @agent="open"
       @guide="showGuide = true"
+      @open-tool="openTool"
     />
     <div class="workspace">
-      <TitleBar :is-compact="isCompact">
-        <ProxyBar v-if="state && tab === 'rules'" />
-        <NetworkBar
-          ref="networkBar"
-          v-else-if="state"
+      <TitleBar
+        v-if="tab !== 'browser' && tab !== 'mobile'"
+        :is-compact="isCompact"
+      >
+        <ProxyBar
+          v-if="state"
+          @open-network-dialog="(kind) => networkBar?.open(kind)"
         />
       </TitleBar>
       <p
@@ -22,51 +25,10 @@
       >
         {{ issue }}
       </p>
-      <p
-        v-if="!issue && state && (state.overrides?.length || state.managed)"
-        class="live-strip"
-        role="status"
-      >
-        <span
-          v-if="state.overrides?.length"
-          class="item"
-          :data-tip="state.overrides.map((item) => item.label + ' · ' + until(item.expiresAt)).join('\n')"
-        >
-          临时规则 {{ state.overrides.length }} 段生效中，优先于当前环境，到期自动撤销
-          <button
-            class="link-btn"
-            :disabled="isBusy"
-            @click="run({ kind: 'clearOverrides' })"
-          >
-            全部撤销
-          </button>
-        </span>
-        <span
-          v-if="state.managed"
-          class="item"
-        >
-          托管浏览器「{{ state.managed.profile }}」· {{ state.managed.pages }} 个标签页 ·
-          {{ state.managed.proxyPort ? '使用代理规则 · ' + state.managed.proxyPort : '直连' }}
-          <template v-if="state.managed.mocks">· 模拟 {{ state.managed.mocks }} 条</template>
-          <button
-            class="link-btn"
-            :disabled="isBusy"
-            @click="run({ kind: 'managed', action: 'show' })"
-          >
-            显示
-          </button>
-          <button
-            class="link-btn"
-            :disabled="isBusy"
-            @click="run({ kind: 'managed', action: 'close' })"
-          >
-            关闭
-          </button>
-        </span>
-      </p>
       <main
         v-if="state && !issue"
         class="content"
+        :class="{ 'is-flush': tab === 'browser' || tab === 'mobile' }"
       >
         <Network
           ref="network"
@@ -81,6 +43,23 @@
           @edit="editRule"
           @requests="(ruleId) => navigate({ panel: 'network', ruleId })"
         />
+        <PageConsole
+          v-show="tab === 'console'"
+          :active="tab === 'console'"
+        />
+        <BrowserWorkspace
+          v-show="tab === 'browser'"
+          surface="embedded"
+          :active="tab === 'browser'"
+          :show-window-controls="true"
+        />
+        <MobileWorkspace
+          v-show="tab === 'mobile'"
+          :active="tab === 'mobile'"
+          @create="editRule"
+          @open-request="(requestId) => navigate({ panel: 'network', requestId })"
+          @open-dialog="(kind) => networkBar?.open(kind)"
+        />
         <RulePartsDialog
           v-if="draft?.action.kind === 'native' && draft.row"
           :row="draft.row"
@@ -93,6 +72,10 @@
         />
       </main>
     </div>
+    <NetworkBar
+      ref="networkBar"
+      :visible-ids="network?.visibleIds ?? []"
+    />
     <ProxySettings
       v-if="isSettingsOpen"
       @close="isSettingsOpen = false"
@@ -117,7 +100,12 @@
       @close="decide(false)"
       @confirm="decide(true)"
     >
-      <div class="agent-detail">{{ prompt.detail }}</div>
+      <div
+        class="agent-detail"
+        :data-copy="prompt.detail"
+      >
+        {{ prompt.detail }}
+      </div>
     </ConfirmDialog>
     <GuideDialog
       v-if="showGuide"
@@ -126,8 +114,8 @@
   </div>
 </template>
 <script lang="ts" setup>
-/** 负责导航和内容区的布局。窗口跨过断点时切换侧栏，用户也能自行展开和收起。 */
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+/** 负责全局导航、统一顶栏和内容区布局。所有调试入口和代理控制可在任意页面直接触达。 */
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import ContextMenu from '@/renderer/component/ContextMenu.vue'
 import type { Navigation } from '@/module/mcp'
 import { useAgent } from '@/renderer/hook/use-agent'
@@ -138,6 +126,7 @@ import type { Rule } from '@/module/rule'
 import { workbench } from '@/renderer/store/workbench'
 import { useTooltip } from '@/renderer/hook/use-tooltip'
 import { useKeyboard } from '@/renderer/hook/use-keyboard'
+import { useTheme } from '@/renderer/hook/use-theme'
 import TitleBar from '@/renderer/view/TitleBar.vue'
 import SideBar from '@/renderer/view/SideBar.vue'
 import HttpsDebug from '@/renderer/view/HttpsDebug.vue'
@@ -147,11 +136,16 @@ import ProxyBar from '@/renderer/view/ProxyBar.vue'
 import ProxySettings from '@/renderer/view/ProxySettings.vue'
 import NetworkBar from '@/renderer/view/NetworkBar.vue'
 import Network from '@/renderer/view/Network.vue'
+import PageConsole from '@/renderer/view/PageConsole.vue'
 import RulePartsDialog from '@/renderer/view/RulePartsDialog.vue'
 import RuleDialog from '@/renderer/view/RuleDialog.vue'
 import RuleList from '@/renderer/view/RuleList.vue'
+import BrowserWorkspace from '@/renderer/view/BrowserWorkspace.vue'
+import MobileWorkspace from '@/renderer/view/MobileWorkspace.vue'
 
-const { state, issue, tab, subscribe, exportKind, isHttpsOpen, isSettingsOpen, run, isBusy } = workbench
+useTheme()
+
+const { state, issue, tab, subscribe, exportKind, isHttpsOpen, isSettingsOpen } = workbench
 const narrow = window.matchMedia('(max-width: 1100px)')
 const isCompact = ref(narrow.matches)
 const showGuide = ref(false)
@@ -159,23 +153,32 @@ const ruleList = ref<InstanceType<typeof RuleList>>()
 const network = ref<InstanceType<typeof Network>>()
 const networkBar = ref<InstanceType<typeof NetworkBar>>()
 const { openSites, manage } = useHttps()
+
+const openTool = (kind: 'debug') => {
+  networkBar.value?.open(kind)
+}
+
+watch(
+  () => state.value?.managed?.docked,
+  (docked, prev) => {
+    if (prev === false && docked === true) {
+      tab.value = 'browser'
+    }
+  }
+)
+
 const navigate = async (input: Navigation) => {
   const { panel } = input
   if (panel === 'proxySettings') isSettingsOpen.value = true
   else if (panel === 'https') openSites()
   else if (panel === 'certificates') manage()
   else if (panel === 'guide') showGuide.value = true
-  else if (
-    panel === 'network' ||
-    panel === 'browser' ||
-    panel === 'mobile' ||
-    panel === 'record' ||
-    panel === 'edits'
-  ) {
+  else if (panel === 'console' || panel === 'browser' || panel === 'mobile') tab.value = panel
+  else if (panel === 'network' || panel === 'record' || panel === 'edits') {
     tab.value = 'network'
     await nextTick()
     if (panel === 'network') return (await network.value?.navigate(input)) ?? false
-    networkBar.value?.open(panel === 'browser' ? 'target' : panel)
+    networkBar.value?.open(panel)
   } else {
     tab.value = 'rules'
     await nextTick()
@@ -202,8 +205,6 @@ const editRule = (rule: Rule) => {
   }
   draft.value = rule
 }
-const until = (at: number) =>
-  new Date(at).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' }) + ' 到期'
 const resetLayout = () => {
   isCompact.value = narrow.matches
 }
@@ -231,7 +232,6 @@ useTooltip()
     white-space: pre-wrap;
     max-height: 45vh;
     overflow: auto;
-    user-select: text;
   }
 
   .error-tip {
@@ -239,42 +239,26 @@ useTooltip()
     color: var(--danger);
   }
 
-  .live-strip {
-    display: flex;
-    gap: 16px;
-    margin: 0;
-    padding: 4px 16px;
-    border-top: var(--hairline);
-    background: var(--soft);
-    color: var(--muted);
-    font-size: 12px;
-
-    .item {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .link-btn {
-      padding: 0 4px;
-      border: 0;
-      background: none;
-      color: var(--ink);
-      font-size: 12px;
-      text-decoration: underline;
-      cursor: pointer;
-      &:disabled {
-        color: var(--subtle);
-        cursor: default;
-      }
-    }
-  }
-
   .content {
     display: flex;
     flex: 1;
     min-height: 0;
     border-top: var(--hairline);
+
+    &.is-flush {
+      border-top: none;
+    }
+
+    // 切换页面时轻微淡入，不移动位置。
+    > :not(dialog) {
+      animation: page-in var(--speed) ease-out;
+    }
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0.35;
   }
 }
 </style>

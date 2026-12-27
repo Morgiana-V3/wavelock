@@ -22,7 +22,7 @@ export type Filter = (typeof filters)[number]
 export type Conditions = {
   term: string
   category: Filter
-  source: 'all' | 'desktop' | 'phone' | 'proxy' | 'https' | 'managed'
+  source: 'all' | 'phone' | 'proxy' | 'https' | 'managed' | 'usb'
   hasError: boolean
 }
 
@@ -38,6 +38,12 @@ export const createConditions = (): Conditions => ({
 export const isHttpsRequest = (request?: Traffic) =>
   Boolean(request?.source === 'proxy' && request.method !== 'CONNECT' && request.url.startsWith('https://'))
 
+/** USB 手机的请求，包括从网页直接采集的和经过本机代理的。 */
+export const isUsbRequest = (request: Traffic) => request.source === 'usb' || Boolean(request.isPhone)
+
+/** 所有手机的请求，另含通过 Wi-Fi 接入的手机。 */
+export const isPhoneRequest = (request: Traffic) => isUsbRequest(request) || request.source === 'phone'
+
 /** 同时支持路径、状态码和请求方法检索。 */
 export const selectRequests = (requests: Traffic[], conditions: Conditions, httpsSince?: number | null) => {
   const { source, category, hasError } = conditions
@@ -47,6 +53,8 @@ export const selectRequests = (requests: Traffic[], conditions: Conditions, http
       if (category !== 'all' && category !== request.resource) return false
       if (source === 'https') {
         if (!isHttpsRequest(request) || request.startedAt < (httpsSince ?? 0)) return false
+      } else if (source === 'usb') {
+        if (!isUsbRequest(request)) return false
       } else if (source !== 'all' && source !== request.source) return false
       if (hasError && !isFailed(request)) return false
       return (

@@ -2,235 +2,130 @@
   <section
     v-if="state"
     class="view--proxy-bar"
-    aria-label="代理规则操作"
+    aria-label="工作台全局控制"
   >
-    <h1 class="title">代理规则</h1>
-    <div
-      class="profile"
-      @contextmenu="profileMenu"
-    >
-      <Layers
-        class="profile-icon"
-        :size="15"
-      />
-      <select
-        class="profile-select form--select"
-        :value="state.activeId"
-        aria-label="切换环境"
-        :disabled="isBusy"
-        @change="changeProfile"
+    <h1 class="title">
+      {{ tab === 'rules' ? '代理规则' : tab === 'network' ? '网络请求' : '控制台' }}
+    </h1>
+
+    <template v-if="tab === 'network'">
+      <button
+        class="scope-pill"
+        aria-label="记录范围"
+        :data-tip="recordTip"
+        @click="emit('openNetworkDialog', 'record')"
       >
-        <optgroup
-          class="group"
-          label="当前环境"
-        >
-          <option
-            class="option"
-            v-for="item in state.profiles"
-            :key="item.id"
-            :value="item.id"
-          >
-            {{ item.name }}
-          </option>
-        </optgroup>
-        <optgroup
-          class="group"
-          label="管理环境"
-        >
-          <option
-            class="option"
-            value="create"
-          >
-            新建环境
-          </option>
-          <option
-            class="option"
-            value="rename"
-          >
-            重命名环境
-          </option>
-          <option
-            class="option"
-            value="export"
-            :disabled="!rules.length"
-          >
-            导出环境规则
-          </option>
-          <option
-            class="option"
-            value="remove"
-            :disabled="state.profiles.length <= 1"
-          >
-            删除环境
-          </option>
-        </optgroup>
-      </select>
-    </div>
+        <ListFilter :size="14" />
+        <span class="scope-label">{{ recordScope }}</span>
+        <ChevronDown :size="12" />
+      </button>
+      <button
+        v-if="state.responseEdits.length"
+        class="edit-pill"
+        aria-label="本次字段修改"
+        data-tip="查看或恢复已修改的响应字段"
+        @click="emit('openNetworkDialog', 'edits')"
+      >
+        <FilePenLine :size="14" />
+        已改 {{ state.responseEdits.length }} 项
+      </button>
+    </template>
 
     <div class="tools">
       <button
-        class="address-btn"
-        @contextmenu="endpointMenu"
-        aria-label="复制代理地址"
-        :data-tip="(state.proxy.isRunning ? '代理运行中' : '代理未启动') + ' · 点击复制代理地址'"
-        @click="copy(address, '已复制代理地址')"
-      >
-        <span
-          class="dot"
-          :class="{ 'is-on': state.proxy.isRunning }"
-        />
-        <code class="endpoint">{{ address }}</code>
-        <Copy :size="13" />
-      </button>
-      <button
-        class="connect-btn"
-        :class="{ 'is-connected': state.proxy.system || state.proxy.extension }"
-        aria-label="接入方式"
+        v-if="state.proxy.extension"
+        class="connect-btn is-connected"
+        aria-label="扩展连接状态"
         :data-tip="connectionTip"
         :disabled="isBusy"
         @click="isSettingsOpen = true"
       >
-        <Cable :size="16" />
+        <Cable :size="14" />
         <span class="label">{{ connectionLabel }}</span>
       </button>
+
       <button
-        v-if="state.proxy.isRunning"
-        class="stop-btn"
+        v-if="tab === 'network' && (state.proxy.isRunning || state.isPaused)"
+        class="pause-btn"
+        :class="{ 'is-paused': state.isPaused }"
         :disabled="isBusy"
-        data-tip="停止本机代理，保留规则"
-        @click="stopProxy"
+        :data-tip="state.isPaused ? '继续记录新请求' : '只暂停记录，代理和规则继续生效'"
+        @click="run({ kind: 'pause' })"
       >
-        <Square
-          :size="11"
+        <component
+          :is="state.isPaused ? Play : Pause"
+          :size="12"
           fill="currentColor"
         />
-        {{ isStopping ? '正在停止…' : '停止代理' }}
+        <span class="btn-text">{{ state.isPaused ? '继续记录' : '暂停记录' }}</span>
       </button>
+
       <button
-        v-else
-        class="start-btn"
-        :class="{ 'is-empty': !rules.length }"
+        v-if="tab === 'console'"
+        class="watch-btn"
+        role="switch"
+        aria-label="自动抓取"
+        :aria-checked="state.proxy.isWatchingPages"
         :disabled="isBusy"
-        data-tip="在本机启动代理，应用当前环境已启用的规则"
-        @click="startProxy()"
+        :data-tip="watchTip"
+        @click="watching.flip"
       >
-        <Play
-          :size="13"
-          fill="currentColor"
+        自动抓取
+        <span
+          class="track"
+          :class="{ 'is-on': watching.isOn.value, 'is-moving': watching.isMoving.value }"
         />
-        启动代理
       </button>
     </div>
-    <ProfileDialog
-      v-if="profileAction"
-      :action="profileAction"
-      @close="profileAction = null"
-    />
   </section>
 </template>
 <script lang="ts" setup>
-/** 代理规则页的环境选择与启停操作。系统分流与扩展均为可选的接入方式。 */
-import { computed, ref } from 'vue'
-import { Cable, Copy, Download, Layers, Pencil, Play, Plus, Settings2, Square, Trash2 } from 'lucide-vue-next'
-import { useHttps } from '@/renderer/hook/use-https'
+/** 规则页、网络页和控制台的标题栏：记录范围、扩展连接、暂停记录和自动抓取。代理启停在侧栏，地址在代理设置。 */
+import { computed } from 'vue'
+import { Cable, ChevronDown, FilePenLine, ListFilter, Pause, Play } from 'lucide-vue-next'
+import { useSwitch } from '@/renderer/hook/use-switch'
 import { workbench } from '@/renderer/store/workbench'
-import { openMenu, copyItem } from '@/renderer/tool/menu'
-import { copy } from '@/renderer/tool/copy'
-import ProfileDialog from './ProfileDialog.vue'
 
-const { state, rules, run, isBusy, isSettingsOpen, exportKind } = workbench
-const { startProxy, stopProxy, isStopping } = useHttps()
-const address = computed(() => '127.0.0.1:' + state.value?.proxy.port)
+const emit = defineEmits<{ openNetworkDialog: [kind: 'record' | 'edits'] }>()
+const { state, tab, run, isBusy, isSettingsOpen } = workbench
+
+const watching = useSwitch(
+  () => Boolean(state.value?.proxy.isWatchingPages),
+  () => {
+    const { proxy } = state.value ?? {}
+    if (!proxy) return
+    const { port, isRecordingAll, isWatchingPages } = proxy
+    return run({ kind: 'configure', port, isRecordingAll, isWatchingPages: !isWatchingPages })
+  }
+)
+const watchTip = computed(() =>
+  state.value?.proxy.isWatchingPages
+    ? '在命中规则的网页里插入一小段脚本来读取日志。\n只匹配到 * 等全局规则的网页不会处理'
+    : '已关闭，只抓取规则里写了 log:// 的网页'
+)
+
+const recordScope = computed(() => {
+  if (state.value?.proxy.isRecordingAll) return '记录全部请求'
+  return '只记录相关请求'
+})
+const recordTip = computed(() =>
+  state.value?.proxy.isRecordingAll
+    ? '记录所有经过 WAVELOCK 的请求，点击更改'
+    : '只记录命中规则的请求，以及已解密的 HTTPS 站点，点击更改'
+)
 const connectionLabel = computed(() => {
-  if (state.value?.proxy.system) return '系统代理已开'
+  if (state.value?.proxy.system) return '系统代理'
   const mode = state.value?.proxy.extension
-  if (mode === 'https') return '仅接入 HTTPS'
+  if (mode === 'https') return '仅 HTTPS'
   return mode ? '扩展已连接' : '接入方式'
 })
 const connectionTip = computed(() => {
-  if (state.value?.proxy.system) return '按当前规则分流 · 点此查看接入方式'
+  if (state.value?.proxy.system) return '系统代理已开启，规则里的域名会经过 WAVELOCK。点击查看其他接入方式'
   const extension = state.value?.proxy.extension
-  if (extension === 'https') return '扩展仅接入已选 HTTPS 站点 · 自动同步中'
-  if (extension) return '扩展已连接 · 自动同步规则和 HTTPS 站点'
-  return '侧栏「系统代理」可直接接入浏览器和游戏内网页'
+  if (extension === 'https') return '浏览器扩展只接入「HTTPS 范围」里的站点'
+  if (extension) return '浏览器扩展已连接，规则和 HTTPS 站点会自动同步'
+  return '可以打开侧栏的「系统代理」，或点击查看浏览器扩展、PAC 和手动设置'
 })
-const profileAction = ref<'create' | 'rename' | 'remove' | null>(null)
-const profileMenu = (event: MouseEvent) => {
-  if (!state.value) return
-  openMenu(
-    event,
-    '当前环境',
-    [
-      {
-        label: '新建环境',
-        icon: Plus,
-        disabled: isBusy.value,
-        run: () => {
-          profileAction.value = 'create'
-        }
-      },
-      {
-        label: '重命名环境',
-        icon: Pencil,
-        disabled: isBusy.value,
-        run: () => {
-          profileAction.value = 'rename'
-        }
-      },
-      {
-        label: '导出环境规则',
-        icon: Download,
-        disabled: isBusy.value || !rules.value.length,
-        run: () => {
-          exportKind.value = 'rules'
-        }
-      }
-    ],
-    [
-      {
-        label: '删除环境…',
-        icon: Trash2,
-        danger: true,
-        disabled: isBusy.value || state.value.profiles.length <= 1,
-        run: () => {
-          profileAction.value = 'remove'
-        }
-      }
-    ]
-  )
-}
-const endpointMenu = (event: MouseEvent) =>
-  openMenu(
-    event,
-    '本机代理',
-    [
-      copyItem('复制代理地址', address.value),
-      copyItem('复制 PAC 地址', 'http://' + address.value + '/proxy.pac')
-    ],
-    [
-      {
-        label: '代理设置',
-        icon: Settings2,
-        run: () => {
-          isSettingsOpen.value = true
-        }
-      }
-    ]
-  )
-const changeProfile = (event: Event) => {
-  const select = event.target as HTMLSelectElement
-  const id = select.value
-  select.value = state.value?.activeId ?? ''
-  if (id === 'create' || id === 'rename' || id === 'remove') {
-    profileAction.value = id
-    return
-  }
-  if (id === 'export') {
-    exportKind.value = 'rules'
-    return
-  }
-  return run({ kind: 'selectProfile', id })
-}
 </script>
 <style lang="less" scoped>
 .view--proxy-bar {
@@ -238,117 +133,74 @@ const changeProfile = (event: Event) => {
   align-items: center;
   flex: 1;
   min-width: 0;
-  gap: 12px;
+  gap: 4px;
+
   .title {
     flex-shrink: 0;
-    margin-left: 6px;
+    margin-right: 10px;
     .page-title();
   }
-  .profile,
-  .tools {
+
+  .tools,
+  .scope-pill,
+  .edit-pill {
     display: flex;
     align-items: center;
     -webkit-app-region: no-drag;
   }
-  .profile {
-    position: relative;
-    max-width: 200px;
 
-    .profile-icon {
-      position: absolute;
-      left: 9px;
-      color: var(--muted);
-      pointer-events: none;
-    }
+  .scope-pill {
+    .tool();
+    font-weight: 400;
+  }
 
-    .profile-select {
-      min-width: 0;
-      max-width: 100%;
-      padding: 6px 10px 6px 31px;
-      overflow: hidden;
-      border-radius: 8px;
-      font: 500 13px/20px var(--body);
-      color: var(--text);
-      white-space: nowrap;
-      text-overflow: ellipsis;
-      field-sizing: content;
-      transition: background var(--speed);
-
-      &:hover,
-      &:open {
-        background: var(--soft);
-        color: var(--ink);
-      }
-
-      &::picker(select) {
-        min-width: 192px;
-      }
-    }
+  .edit-pill {
+    .tool();
+    color: var(--warning);
   }
 
   .tools {
+    gap: 4px;
     margin-left: auto;
-    gap: 8px;
   }
-  .address-btn,
+
   .connect-btn {
-    .action();
-    padding-inline: 8px;
-    color: var(--muted);
+    .tool();
   }
-  .address-btn {
-    gap: 8px;
-    .endpoint {
-      font: 12px/18px var(--mono);
-    }
-    .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--subtle);
-      &.is-on {
-        background: var(--recording);
-      }
-    }
-  }
-  .connect-btn.is-connected {
+
+  .connect-btn.is-connected svg {
     color: var(--recording);
   }
-  .stop-btn {
-    .secondary();
-  }
-  .start-btn {
-    .primary();
-    &.is-empty {
-      .secondary();
+
+  .pause-btn {
+    .tool();
+    color: var(--text);
+
+    &.is-paused {
+      background: var(--warning-soft);
+      color: var(--warning);
     }
   }
-  @media (max-width: 1120px) {
-    .profile {
-      max-width: 130px;
-    }
-    .tools {
-      gap: 4px;
-    }
+
+  .watch-btn {
+    .tool();
+    gap: 8px;
+    color: var(--text);
   }
-  @media (max-width: 985px) {
-    gap: 6px;
-    .address-btn .endpoint,
+
+  .track {
+    .switch-track();
+  }
+
+  @media (max-width: 1100px) {
     .connect-btn .label {
       display: none;
     }
-    .profile {
-      max-width: 110px;
-    }
-    .tools {
-      gap: 2px;
-    }
   }
-  @media (max-width: 880px) {
-    .profile {
-      max-width: 94px;
-    }
-    .address-btn {
+
+  @media (max-width: 985px) {
+    .scope-pill .scope-label,
+    .pause-btn .btn-text {
       display: none;
     }
   }

@@ -2,7 +2,7 @@
   <Dialog
     is-wide
     title="规则资源"
-    hint="Values 与脚本保存在当前环境。文件导入为快照。只选择可以公开给调试页面的静态资源目录。"
+    hint="文本和脚本保存在当前环境。导入文件时会保存一份副本，之后不跟随原文件变化。本地目录里的文件可能被调试页面读取，请只选可以公开的目录。"
     @close="emit('close')"
   >
     <div class="resource-editor">
@@ -12,7 +12,7 @@
           class="form--select grow"
           @change="select"
         >
-          <option value="">新增 Value</option>
+          <option value="">新建资源</option>
           <option
             v-for="item in values"
             :key="item.key"
@@ -79,7 +79,7 @@
         </button>
       </div>
       <div class="row mapping">
-        <span class="grow">{{ folder || '本地资源映射' }}</span>
+        <span class="grow">{{ folder || '本地资源目录' }}</span>
         <button
           v-if="folder"
           @click="directory(true)"
@@ -92,9 +92,9 @@
       <div class="row mapping">
         <span
           class="grow"
-          :data-tip="output || '选择本次会话的写入方式，默认写入解码后的报文'"
+          :data-tip="output || '选择保存方式，默认保存解码后的内容'"
         >
-          {{ output ? (originalOutput ? '原文 · ' : '文本 · ') + output : '报文输出' }}
+          {{ output ? (originalOutput ? '原文 · ' : '文本 · ') + output : '报文保存目录' }}
         </span>
         <button
           v-if="output"
@@ -104,7 +104,7 @@
         </button>
         <button @click="directory(false, true)">选择文本目录</button>
         <button
-          data-tip="按规则流式写入原始编码正文和完整报文头"
+          data-tip="保存未解码的原始内容和完整报文头"
           @click="directory(false, true, true)"
         >
           选择原文目录
@@ -114,7 +114,7 @@
       <div class="row mapping">
         <span class="grow">Node 插件</span>
         <button
-          data-tip="插件具有当前用户的系统权限，仅选择可信的 whistle.* 包目录"
+          data-tip="插件能访问你的电脑，只选择可信的 whistle.* 包目录"
           @click="changePlugin()"
         >
           加载本地插件
@@ -291,15 +291,19 @@ onMounted(() => directory())
   button {
     border: var(--border);
     padding: 8px 10px;
-    border-radius: 8px;
+    border-radius: 6px;
   }
   button:hover {
     background: var(--hover);
   }
   .primary,
   .primary:hover {
-    color: var(--paper);
-    background: var(--ink);
+    color: var(--primary-ink);
+    border-color: var(--primary);
+    background: var(--primary);
+  }
+  .primary:hover {
+    background: var(--primary-hover);
   }
   code,
   textarea {

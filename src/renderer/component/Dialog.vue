@@ -3,7 +3,7 @@
     ref="dialog"
     class="component--dialog"
     :aria-label="title"
-    :class="{ 'is-wide': isWide, 'is-compact': isCompact }"
+    :class="{ 'is-wide': isWide, 'is-large': isLarge, 'is-compact': isCompact }"
     autofocus
     @cancel.prevent="close"
   >
@@ -38,15 +38,19 @@
 /** 原生模态框统一管理 Esc 和焦点。 */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
-
+import { playLeave } from '@/renderer/tool/motion'
 import Tooltip from './Tooltip.vue'
 
-defineProps<{ title: string; isWide?: boolean; isCompact?: boolean; hint?: string }>()
+defineProps<{ title: string; isWide?: boolean; isLarge?: boolean; isCompact?: boolean; hint?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const close = () => emit('close')
 onMounted(() => dialog.value?.showModal())
-onBeforeUnmount(() => dialog.value?.close())
+onBeforeUnmount(() => {
+  if (!dialog.value) return
+  playLeave(dialog.value)
+  dialog.value.close()
+})
 </script>
 <style lang="less" scoped>
 .component--dialog {
@@ -55,14 +59,23 @@ onBeforeUnmount(() => dialog.value?.close())
   width: min(464px, 92vw);
   max-height: 92dvh;
   overflow: hidden;
-  border: var(--hairline);
-  border-radius: 18px;
-  background: var(--paper);
+  border: var(--border);
+  border-radius: 12px;
+  background: var(--elevated);
   box-shadow: var(--floating);
-  animation: dialog-rise var(--speed) ease-out;
+  animation: dialog-rise var(--speed-slow) var(--ease);
 
   &.is-wide {
     width: min(632px, 92vw);
+  }
+  // 左右两栏的弹窗固定高度，切换内容时不跳动。
+  &.is-large {
+    width: min(960px, 94vw);
+    height: min(720px, 88dvh);
+
+    .content {
+      flex: 1;
+    }
   }
   &.is-compact {
     width: min(390px, 92vw);
@@ -72,13 +85,23 @@ onBeforeUnmount(() => dialog.value?.close())
     outline: none;
   }
 
-  &[open] {
+  &[open],
+  &.is-leaving {
     display: flex;
     flex-direction: column;
   }
 
   &::backdrop {
-    background: #1010142b;
+    background: var(--backdrop);
+    animation: backdrop-in var(--speed-slow) ease-out;
+  }
+
+  &.is-leaving {
+    pointer-events: none;
+    animation: none;
+    &::backdrop {
+      animation: none;
+    }
   }
 
   .dialog-bar {
@@ -92,8 +115,7 @@ onBeforeUnmount(() => dialog.value?.close())
       align-items: center;
       gap: 4px;
       margin-right: auto;
-      font: 600 17px/1.45 var(--body);
-      letter-spacing: -0.2px;
+      font: 600 16px/1.45 var(--body);
     }
 
     .close-btn {
@@ -115,8 +137,9 @@ onBeforeUnmount(() => dialog.value?.close())
 
   .dialog-footer {
     flex-shrink: 0;
-    padding: 14px 24px 20px;
-    background: var(--paper);
+    padding: 14px 24px 18px;
+    border-top: var(--hairline);
+    background: var(--elevated);
   }
 
   @media (max-height: 650px) {
@@ -133,7 +156,14 @@ onBeforeUnmount(() => dialog.value?.close())
 @keyframes dialog-rise {
   from {
     opacity: 0;
-    translate: 0 5px;
+    translate: 0 8px;
+    scale: 0.98;
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
   }
 }
 </style>

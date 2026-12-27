@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createRuleService } from '@/main/module/rule'
 import { ruleSchema, settingsSchema, legacySchema, type Rule } from '@/module/rule'
+import { debugInput } from '@/module/debug'
 import { commandSchema } from '@/module/workbench'
 import { parseAddress, changeOrigin } from '@/tool/address'
 
@@ -71,13 +72,10 @@ describe('工作台输入', () => {
     const invalid = { ...rule, path: '/orders?token=x' }
     expect(commandSchema.safeParse({ kind: 'save', rule }).success).toBe(true)
     expect(commandSchema.safeParse({ kind: 'save', rule: invalid }).success).toBe(false)
-    expect(legacySchema.safeParse({ recent: [], rules: [{ scope: 'demo', rule: invalid }] }).success).toBe(
-      false
-    )
+    expect(legacySchema.safeParse({ rules: [{ scope: 'demo', rule: invalid }] }).success).toBe(false)
     const id = randomUUID()
     const settings = {
       activeId: id,
-      recent: [],
       isRecordingAll: false,
       port: 8899,
       profiles: [{ id, name: '测试', rules: [rule] }]
@@ -87,8 +85,8 @@ describe('工作台输入', () => {
     expect(ruleSchema.safeParse({ ...rule, site: 'https://example.com/path' }).success).toBe(false)
   })
   it('拒绝无效网卡、未知操作和缺失规则标识', () => {
-    expect(commandSchema.safeParse({ kind: 'connect', address: '192.168.31.1' }).success).toBe(true)
-    expect(commandSchema.safeParse({ kind: 'connect', address: 'wifi' }).success).toBe(false)
+    expect(debugInput.safeParse({ kind: 'lan', address: '192.168.31.1' }).success).toBe(true)
+    expect(debugInput.safeParse({ kind: 'lan', address: 'wifi' }).success).toBe(false)
     expect(commandSchema.safeParse({ kind: 'other' }).success).toBe(false)
     expect(commandSchema.safeParse({ kind: 'toggle' }).success).toBe(false)
   })
@@ -110,13 +108,11 @@ describe('本机配置', () => {
       await service.update({ kind: 'save', rule: createRule('/orders') })
       expect(service.getRules()).toHaveLength(2)
       await service.update({ kind: 'toggle', id: first.id })
-      await service.remember('https://example.com')
       const restored = await createRuleService(config.path)
       onTestFinished(restored.close)
       expect(restored.getRules()[1].isEnabled).toBe(false)
       expect(restored.getRules()[0].isEnabled).toBe(true)
       expect(restored.getRules()[0].site).toBe('api.example.com')
-      expect(restored.recent).toEqual(['https://example.com'])
       await restored.update({ kind: 'delete', id: restored.getRules()[0].id })
       expect(restored.getRules()[0].isEnabled).toBe(false)
       await restored.update({ kind: 'delete', id: restored.getRules()[0].id })
@@ -134,7 +130,7 @@ describe('本机配置', () => {
       const service = await createRuleService(config.path)
       onTestFinished(service.close)
       expect(service.warning).toContain('已保留原文件')
-      await service.remember('https://example.com')
+      await service.update({ kind: 'save', rule: createRule('/orders') })
       expect(await readFile(config.path, 'utf8')).toBe('{partial')
       expect(warning).toHaveBeenCalledOnce()
     } finally {

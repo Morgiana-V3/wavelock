@@ -1,7 +1,7 @@
 /** 面向界面的请求查找、分组与格式化。 */
 import type { Resource, Traffic } from '@/type/traffic'
 import { getPath } from '@/tool/traffic'
-import { ruleSchema, demoSite, createAction, type Rule, type Action } from '@/module/rule'
+import { ruleSchema, createAction, type Rule, type Action } from '@/module/rule'
 
 export const labels: Record<Resource, string> = {
   api: '接口',
@@ -12,7 +12,14 @@ export const labels: Record<Resource, string> = {
   ws: 'WS',
   other: '其他'
 }
-export { filters, createConditions, isHttpsRequest, selectRequests, isFailed } from '@/tool/traffic'
+export {
+  filters,
+  createConditions,
+  isHttpsRequest,
+  isPhoneRequest,
+  selectRequests,
+  isFailed
+} from '@/tool/traffic'
 export type { Conditions, Filter } from '@/tool/traffic'
 
 /** 保留高于 1 KiB 时的一位小数。 */
@@ -28,7 +35,7 @@ export const createDraft = (request?: Traffic, kind: Action['kind'] = 'host'): R
   const isHost = kind === 'host'
   return {
     id: crypto.randomUUID(),
-    site: request?.isDemo ? demoSite : ((isHost ? url?.host : url?.origin) ?? ''),
+    site: (isHost ? url?.host : url?.origin) ?? '',
     method: isHost ? '*' : (ruleSchema.shape.method.safeParse(request?.method).data ?? '*'),
     path: request && !isHost ? getPath(request.url) : '/*',
     isEnabled: true,

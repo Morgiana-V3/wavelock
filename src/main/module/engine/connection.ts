@@ -18,14 +18,18 @@ const unbracket = (host: string) => host.replace(/^\[|\]$/g, '')
 const loopback = (name: string) => ['localhost', '127.0.0.1', '[::1]'].includes(name)
 const timeoutError = () => Object.assign(new Error('连接超时'), { code: 'ETIMEDOUT' })
 
-const routeFor = (source: URL, plan: Plan) => {
+/** 规则没有指定目标或代理时，才使用 pickUpstream 给出的默认上游。 */
+type Routed = Plan & { pickUpstream?: (hostname: string) => string | undefined }
+
+const routeFor = (source: URL, plan: Routed) => {
   const rewrite = plan.actions.find((op) => op.hit.url)
   const mapped = rewrite?.hit.url
   const url = new URL(mapped ?? source)
   const host = plan.actions.find((op) => op.type === 'host')
   const proxy = plan.actions.find((op) => op.name === 'proxy')
   const endpoint = host && parseEndpoint(host.value)
-  const via = proxy && parseEndpoint(proxy.value)
+  const upstream = host || proxy ? undefined : plan.pickUpstream?.(url.hostname)
+  const via = proxy ? parseEndpoint(proxy.value) : upstream ? parseEndpoint(upstream) : undefined
   const hostname = endpoint?.hostname ?? url.hostname
   const port = endpoint?.port ?? defaultPort(url)
   const secure = url.protocol === 'https:' || url.protocol === 'wss:'

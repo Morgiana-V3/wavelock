@@ -44,8 +44,7 @@ describe('系统分流脚本', () => {
         rule('play.test'),
         rule('*.cdn.test'),
         { ...rule('old.test'), isEnabled: false },
-        { ...rule('skip.test'), action: { kind: 'skip' } },
-        rule('@demo')
+        { ...rule('skip.test'), action: { kind: 'skip' } }
       ],
       [],
       manual

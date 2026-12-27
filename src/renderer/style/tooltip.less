@@ -2,21 +2,20 @@
   position: fixed;
   inset: auto;
   width: max-content;
-  max-width: min(274px, calc(100vw - 24px));
+  max-width: min(286px, calc(100vw - 24px));
   padding: 7px 11px;
   margin: 0;
   overflow: visible;
-  border: none;
-  border-radius: 8px;
-  background: var(--ink);
-  box-shadow: 0 3px 10px #00000014;
-  font: 400 12px/1.65 var(--body);
-  color: var(--paper);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: #182030;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  font: 400 12px/1.6 var(--body);
+  color: #f1f5f9;
   letter-spacing: normal;
   text-align: left;
   white-space: pre-line;
   overflow-wrap: anywhere;
-  user-select: text;
   animation: tooltip-appear var(--speed) ease-out;
 
   .description {
@@ -26,9 +25,9 @@
     -webkit-box-orient: vertical;
   }
   &.is-rule {
-    max-width: min(410px, calc(100vw - 24px));
+    max-width: min(420px, calc(100vw - 24px));
     padding: 10px 14px;
-    line-height: 1.8;
+    line-height: 1.75;
     .description {
       -webkit-line-clamp: 11;
     }

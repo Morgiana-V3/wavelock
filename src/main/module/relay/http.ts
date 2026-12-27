@@ -1,4 +1,4 @@
-/** 移除逐跳字段。手机共享和内置项目预览额外限制跨来源传递的字段。 */
+/** 移除逐跳字段。本地项目预览额外限制跨来源传递的字段。 */
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http'
 
 const hopHeaders = new Set([
@@ -28,7 +28,7 @@ const allowedWhenMapped = new Set([
   'sec-websocket-extensions'
 ])
 
-/** 代理模式保留端到端字段。共享预览入口额外移除凭据。 */
+/** 代理模式保留端到端字段。本地项目预览额外移除凭据。 */
 const filterHeaders = (headers: IncomingHttpHeaders, mode: 'pass' | 'mappedRequest' | 'mappedResponse') => {
   const fields: OutgoingHttpHeaders = Object.create(null)
   const extra =

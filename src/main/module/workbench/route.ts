@@ -1,33 +1,59 @@
 /** 限制调用方为工作台主框架，在进程边界校验全部输入。 */
 import { debugInput } from '@/module/debug'
-import { dialog, ipcMain, type IpcMainInvokeEvent, type BrowserWindow } from 'electron'
+import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { limit } from '@/config/limit'
 import { channel } from '@/config/channel'
 import { problem, reply } from '@/main/lib/result'
 import type { Agent } from '@/main/module/mcp'
 import { control } from '@/module/mcp'
+import { traceEventId, traceId } from '@/module/trace'
 import { commandSchema } from '@/module/workbench'
 import type { Workbench } from './service'
 import { openInspector } from './weinre'
 
-/** 在本地工作台挂载有限的命令集合。 */
-const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent) => {
-  const check = (event: IpcMainInvokeEvent) => {
+/** 在本地工作台（及分离出来的内置调试浏览器窗口）挂载有限的命令集合。 */
+const registerRoute = (
+  window: BrowserWindow,
+  workbench: Workbench,
+  agent: Agent,
+  extraWindows?: Set<BrowserWindow>
+) => {
+  const isAuthorized = (event: IpcMainInvokeEvent) => {
     if (
-      window.isDestroyed() ||
-      event.sender !== window.webContents ||
-      event.senderFrame !== window.webContents.mainFrame
+      !window.isDestroyed() &&
+      event.sender === window.webContents &&
+      event.senderFrame === window.webContents.mainFrame
     ) {
+      return true
+    }
+    if (extraWindows) {
+      for (const extra of extraWindows) {
+        if (
+          !extra.isDestroyed() &&
+          event.sender === extra.webContents &&
+          event.senderFrame === extra.webContents.mainFrame
+        ) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  const check = (event: IpcMainInvokeEvent) => {
+    if (!isAuthorized(event)) {
       throw problem('INVALID_SOURCE', '请求来源无效。')
     }
   }
 
-  const controlWindow = (action: 'minimize' | 'maximize' | 'close') => {
-    if (action === 'close') return window.close()
-    if (action === 'minimize') return window.minimize()
-    if (window.isMaximized()) return window.unmaximize()
-    window.maximize()
+  const controlWindow = (event: IpcMainInvokeEvent, action: 'minimize' | 'maximize' | 'close') => {
+    const target = BrowserWindow.fromWebContents(event.sender) ?? window
+    if (target.isDestroyed()) return
+    if (action === 'close') return target.close()
+    if (action === 'minimize') return target.minimize()
+    if (target.isMaximized()) return target.unmaximize()
+    target.maximize()
   }
 
   ipcMain.handle(channel.debug, (event, input: unknown) =>
@@ -45,6 +71,15 @@ const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent
       if (command.kind === 'weinre') {
         await openInspector(window, workbench.pages, command.id)
         return {}
+      }
+      if (command.kind === 'usbAdb' && !command.clear) {
+        const picked = await dialog.showOpenDialog(window, {
+          title: '选择本机 adb.exe 可执行文件',
+          properties: ['openFile'],
+          filters: [{ name: 'ADB 可执行文件', extensions: ['exe'] }]
+        })
+        if (picked.canceled || !picked.filePaths[0]) return workbench.debug({ kind: 'usbStatus' })
+        return workbench.debug({ ...command, path: picked.filePaths[0] })
       }
       if (command.kind === 'directory' && !command.clear) {
         const selected = await dialog.showOpenDialog(window, {
@@ -103,6 +138,25 @@ const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent
       return workbench.detail(id, z.enum(['none', 'request', 'response', 'both']).optional().parse(side))
     })
   )
+  ipcMain.handle(channel.trace, (event, id: unknown) =>
+    reply('trace', async () => {
+      check(event)
+      const key = traceId.parse(id)
+      return { ...(await workbench.traces.read(key)), folder: workbench.traces.getFolder(key) }
+    })
+  )
+  ipcMain.handle(channel.traceDetail, (event, id: unknown, item: unknown) =>
+    reply('traceDetail', () => {
+      check(event)
+      return workbench.traces.readEvent(traceId.parse(id), traceEventId.parse(item))
+    })
+  )
+  ipcMain.handle(channel.still, (event, surface: unknown) =>
+    reply('still', () => {
+      check(event)
+      return workbench.managed.still(z.enum(['embedded', 'detached']).parse(surface))
+    })
+  )
   ipcMain.handle(channel.run, (event, input: unknown) =>
     reply('run', async () => {
       check(event)
@@ -110,7 +164,7 @@ const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent
       if (!result.success) throw problem('INVALID_INPUT', '请检查网址、规则路径和响应格式。')
       const command = result.data
       if (command.kind === 'window') {
-        controlWindow(command.action)
+        controlWindow(event, command.action)
       } else {
         await workbench.run(command)
       }
@@ -124,6 +178,9 @@ const registerRoute = (window: BrowserWindow, workbench: Workbench, agent: Agent
     ipcMain.removeHandler(channel.preview)
     ipcMain.removeHandler(channel.inspect)
     ipcMain.removeHandler(channel.detail)
+    ipcMain.removeHandler(channel.still)
+    ipcMain.removeHandler(channel.trace)
+    ipcMain.removeHandler(channel.traceDetail)
     ipcMain.removeHandler(channel.run)
   }
 }

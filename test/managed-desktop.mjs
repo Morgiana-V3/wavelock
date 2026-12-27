@@ -1,4 +1,4 @@
-/** 托管浏览器与真实 stdio 客户端联调：临时规则、代理转发、页面操作、请求等待、模拟响应和确认。使用临时配置，需要本机安装 Chrome 或 Edge。 */
+/** 调试浏览器与真实 stdio 客户端联调：临时规则、代理转发、页面操作、请求等待、模拟响应和确认。使用临时配置，需要本机安装 Chrome 或 Edge。 */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
-import { _electron as electron } from 'playwright-core'
+import { chromium, _electron as electron } from 'playwright-core'
 
 const require = createRequire(import.meta.url)
 const profile = await mkdtemp(join(tmpdir(), 'wavelock-managed-test-'))
@@ -36,6 +36,10 @@ const origin = createServer((request, response) => {
       response.end(JSON.stringify({ saved: JSON.parse(body) }))
     })
     return
+  }
+  if (request.url.startsWith('/boom.js')) {
+    response.writeHead(200, { 'content-type': 'text/javascript' })
+    return response.end('\nthrow new Error("own-boom")')
   }
   response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
   response.end(html)
@@ -97,23 +101,25 @@ try {
     freePort
   )
   assert.ok(configured.success, JSON.stringify(configured))
-  const strip = page.locator('.live-strip')
-  await page.getByRole('button', { name: '浏览器', exact: true }).click()
-  await strip.getByText(/托管浏览器「default」· 1 个标签页 · 使用代理规则/).waitFor({ timeout: 20000 })
+  await page.getByRole('button', { name: '调试浏览器', exact: true }).click()
+  await page.locator('#browser-url').waitFor({ timeout: 20000 })
   const opened = await call('browser_status')
   assert.equal(opened.profile, 'default')
   assert.ok(opened.proxyPort > 0)
   assert.equal(opened.pages.length, 1)
   assert.doesNotMatch(opened.pages[0].url, /^about:blank/)
   assert.equal((await call('requests', { source: 'managed' })).items.length, 0)
-  await strip.getByRole('button', { name: '显示' }).click()
-  await page.getByRole('button', { name: '浏览器', exact: true }).click()
+  // 切到其他页面不影响运行中的内置浏览器，从侧栏切回即可继续使用
+  await page.getByRole('button', { name: '代理规则', exact: true }).click()
+  await page.locator('#browser-url').waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '调试浏览器', exact: true }).click()
+  await page.locator('#browser-url').waitFor({ timeout: 10000 })
   assert.equal((await call('browser_status')).pages.length, 1)
-  await strip.getByRole('button', { name: '关闭' }).click()
-  await strip.waitFor({ state: 'detached' })
-  await page.getByRole('button', { name: '浏览器', exact: true, disabled: false }).waitFor()
+  await page.getByRole('button', { name: '关闭调试浏览器' }).click()
+  await page.getByRole('button', { name: '代理规则', exact: true }).click()
+  await page.getByRole('button', { name: '调试浏览器', exact: true, disabled: false }).waitFor()
   assert.equal((await call('browser_status')).running, false)
-  console.log('已验证侧栏打开浏览器自动启动代理、默认新标签页、显示与关闭。')
+  console.log('已验证侧栏打开内置浏览器自动启动代理、全屏内嵌视图、显示与关闭。')
 
   await call('proxy_start', { automatic: true })
   const before = await call('rules')
@@ -122,16 +128,63 @@ try {
   const status = await call('status')
   assert.equal(status.overrides, 1)
   assert.equal(status.revision, before.revision)
-  await page.locator('.live-strip').getByText('临时规则 1 段').waitFor()
+  await page.getByRole('status').getByText('临时规则 1 段').waitFor()
   console.log('已验证临时规则生效且不改变环境版本。')
+
+  // 用独立的 Chrome 代表用户自己的浏览器，只通过代理接入。
+  const site = await call('rules_override', { text: 'site.managed.test 127.0.0.1:' + port + ' log://agent' })
+  assert.equal((await call('site_console')).page, null)
+  const own = await chromium.launch({
+    channel: 'chrome',
+    proxy: { server: 'http://127.0.0.1:' + status.proxy.port }
+  })
+  try {
+    const tab = await own.newPage()
+    await tab.goto('http://site.managed.test/')
+    await tab.evaluate(async () => {
+      console.warn('own-browser', { step: 2 })
+      const script = document.createElement('script')
+      script.src = '/boom.js?key=hidden'
+      const frame = document.createElement('iframe')
+      frame.src = '/frame'
+      document.body.append(script, frame)
+      await new Promise((resolve) => (frame.onload = resolve))
+    })
+    let seen
+    for (let i = 0; i < 30 && seen?.pages.length !== 2; i++) {
+      await tab.waitForTimeout(200)
+      seen = await call('site_console')
+    }
+    assert.ok(
+      seen.items.some(
+        (item) =>
+          item.level === 'error' &&
+          /own-boom \(http:\/\/site\.managed\.test\/boom\.js:2:\d+\)$/.test(item.text)
+      )
+    )
+    assert.ok(seen.items.some((item) => item.text.startsWith('ready')))
+    const current = seen.pages.find((item) => item.id === seen.page)
+    assert.equal(current.origin + current.path, 'http://site.managed.test/')
+    assert.equal(current.frame, false)
+    // 内嵌框架单独列出，不会抢走默认页面
+    assert.ok(seen.pages.some((item) => item.frame === true))
+    const warned = await call('site_console', { id: seen.page, level: 'warn' })
+    assert.deepEqual(
+      warned.items.map((item) => item.text),
+      ['own-browser {"step":2}']
+    )
+    const seenRequest = await call('requests_wait', { search: 'site.managed.test/', source: 'proxy' })
+    assert.equal(seenRequest.request.status, 200)
+  } finally {
+    await own.close()
+  }
+  await call('rules_override_clear', { id: site.id })
+  console.log('已验证读取用户浏览器的控制台和请求。')
 
   const launched = await call('browser_launch', { profile: 'acceptance', url: 'http://app.managed.test/' })
   assert.equal(launched.running, true)
   assert.ok(launched.proxyPort > 0)
-  await page
-    .locator('.live-strip')
-    .getByText(/托管浏览器「acceptance」/)
-    .waitFor()
+  assert.equal((await call('browser_status')).profile, 'acceptance')
   const snapshot = await call('page_snapshot', { interactiveOnly: true })
   const ref = /button "提交" \[ref=(e\d+)\]/.exec(snapshot.text)?.[1]
   assert.ok(ref, snapshot.text)
@@ -146,7 +199,7 @@ try {
   const detail = await call('request_detail', { id: submitted.request.id, body: 'both' })
   assert.match(detail.requestBody.text, /agent@example\.test/)
   await call('page_wait', { text: 'status 201' })
-  console.log('已验证托管浏览器经代理访问、遮挡检查、填写点击和请求等待。')
+  console.log('已验证调试浏览器经代理访问、遮挡检查、填写点击和请求等待。')
 
   const mock = await call('mock_set', {
     url: '/api/submit',
@@ -187,7 +240,7 @@ try {
   await confirm('browser_profile_clear', { profile: 'acceptance' }, true)
   assert.equal((await call('rules_override_clear', {})).removed, 1)
   assert.equal((await call('status')).overrides, 0)
-  await page.locator('.live-strip').waitFor({ state: 'detached' })
+  await page.getByText('临时规则 1 段').waitFor({ state: 'detached' })
   assert.deepEqual(errors, [])
   console.log('已验证截图内联、标签页、关闭浏览器、清除资料和撤销临时规则。')
 } catch (error) {

@@ -4,43 +4,101 @@
     aria-label="请求详情"
   >
     <div class="heading">
-      <h2 class="title">请求详情</h2>
-      <span
-        v-if="current"
-        class="status"
-        :class="{
-          'is-ok': current.status && current.status < 400,
-          'is-error': current.status !== null && (current.status === 0 || current.status >= 400)
-        }"
-      >
-        {{ current.status === null ? '等待中' : current.status || '失败' }}
-      </span>
-      <span
-        v-if="current && current.status !== null"
-        class="metrics"
-      >
-        {{ formatSize(current.sizeBytes) }} · {{ current.durationMs }} ms
-      </span>
-      <button
-        class="rule-btn"
-        :disabled="!current"
-        @click="createRule"
-      >
-        <SlidersHorizontal :size="14" />
-        {{ matchingRule ? '编辑规则' : '创建规则' }}
-      </button>
-      <button
-        class="expand-btn"
-        :aria-label="expanded ? '收起详情' : '展开详情'"
-        :data-tip="expanded ? '收起详情' : '展开详情'"
-        @click="expanded = !expanded"
-      >
-        <component
-          :is="expanded ? Minimize2 : Maximize2"
-          :size="15"
-        />
-      </button>
+      <div class="title-wrap">
+        <span
+          v-if="current"
+          class="status"
+          :class="{
+            'is-ok': current.status && current.status >= 200 && current.status < 300,
+            'is-redirect': current.status && current.status >= 300 && current.status < 400,
+            'is-warn': current.status && current.status >= 400 && current.status < 500,
+            'is-error': current.status !== null && (current.status === 0 || current.status >= 500)
+          }"
+        >
+          {{ current.status === null ? '等待中' : current.status || '失败' }}
+        </span>
+        <span
+          v-if="current && current.status !== null"
+          class="metrics"
+        >
+          {{ formatSize(current.sizeBytes) }} · {{ current.durationMs }} ms
+        </span>
+      </div>
+
+      <div class="head-actions">
+        <button
+          v-if="current && current.method !== 'CONNECT'"
+          class="icon-action"
+          aria-label="编辑并重放"
+          data-tip="编辑并重放此请求"
+          @click="emit('compose', current)"
+        >
+          <RotateCw :size="14" />
+        </button>
+        <button
+          v-if="current && current.method !== 'CONNECT'"
+          class="icon-action"
+          aria-label="设置断点"
+          data-tip="为此地址设置断点"
+          @click="emit('breakpoint', current)"
+        >
+          <PauseCircle :size="14" />
+        </button>
+        <button
+          v-if="curlCommand"
+          class="icon-action"
+          aria-label="复制 cURL"
+          data-tip="复制 PowerShell cURL 命令"
+          @click="copy(curlCommand, '已复制 cURL 命令')"
+        >
+          <Terminal :size="14" />
+        </button>
+        <button
+          class="rule-btn"
+          :disabled="!current"
+          @click="createRule"
+        >
+          <SlidersHorizontal :size="13" />
+          {{ matchingRule ? '编辑规则' : '创建规则' }}
+        </button>
+        <button
+          v-if="!expanded && dock"
+          class="icon-action"
+          :aria-label="dock === 'bottom' ? '详情停靠右侧' : '详情停靠底部'"
+          :data-tip="dock === 'bottom' ? '切换到右侧分栏' : '切换到底部分栏'"
+          @click="emit('toggleDock')"
+        >
+          <PanelRight
+            v-if="dock === 'bottom'"
+            :size="15"
+          />
+          <PanelBottom
+            v-else
+            :size="15"
+          />
+        </button>
+        <button
+          class="icon-action"
+          :aria-label="expanded ? '收起详情' : '展开详情'"
+          :data-tip="expanded ? '退出全屏详情 (Esc)' : '全屏展开详情'"
+          @click="expanded = !expanded"
+        >
+          <component
+            :is="expanded ? Minimize2 : Maximize2"
+            :size="14"
+          />
+        </button>
+        <button
+          class="icon-action"
+          aria-label="关闭详情"
+          data-tip="关闭详情"
+          @click="emit('close')"
+        >
+          <X :size="15" />
+        </button>
+      </div>
     </div>
+
     <template v-if="current">
       <div
         class="address"
@@ -59,9 +117,10 @@
           aria-label="复制网址"
           @click="copy(current.url)"
         >
-          <Copy :size="16" />
+          <Copy :size="14" />
         </button>
       </div>
+
       <nav
         class="detail-nav"
         aria-label="详情分类"
@@ -78,12 +137,13 @@
         </button>
         <button
           v-if="current.status === 101"
-          class="tab-btn"
+          class="tab-btn is-ws"
           @click="emit('frames', current)"
         >
           消息帧
         </button>
       </nav>
+
       <div
         :key="current.id + tab"
         class="content"
@@ -108,11 +168,11 @@
             class="inspect-btn"
             @click="openSites(current.url)"
           >
-            配置此站点的 HTTPS
+            加入 HTTPS 范围
           </button>
           <Tooltip
             label="HTTPS 隧道说明"
-            text="CONNECT 200 表示隧道已建立。将站点加入 HTTPS 调试范围后，可查看新请求的正文。"
+            text="内容已加密，只能看到域名。把站点加入「HTTPS 范围」后，新请求就能查看正文。"
           />
         </div>
         <FieldList
@@ -145,7 +205,7 @@
             :mime="headers?.['content-type'] ?? ''"
             :hint="bodyHint"
             :url="current.url"
-            :edit-label="canUseResponse ? (isProxyHttps ? '修改响应' : '用响应创建 Mock') : undefined"
+            :edit-label="canUseResponse ? (isProxyHttps ? '修改响应' : '用响应创建模拟规则') : undefined"
             @edit="editResponse"
           >
             <button
@@ -153,7 +213,7 @@
               class="sample-btn"
               @click="editResponse"
             >
-              {{ isProxyHttps ? '修改响应' : '用响应创建 Mock' }}
+              {{ isProxyHttps ? '修改响应' : '用响应创建模拟规则' }}
             </button>
             <template #note>
               <p
@@ -232,15 +292,27 @@
   </aside>
 </template>
 <script lang="ts" setup>
-/** 当前请求的摘要、参数及已筛选正文。 */
+/** 请求详情检视器：内置重放、断点、cURL、创建规则、右侧/底部停靠切换和全屏展开。 */
 import { computed, shallowRef } from 'vue'
-import { ChevronRight, Copy, Maximize2, Minimize2, SlidersHorizontal } from 'lucide-vue-next'
+import {
+  ChevronRight,
+  Copy,
+  Maximize2,
+  Minimize2,
+  PanelBottom,
+  PanelRight,
+  PauseCircle,
+  RotateCw,
+  SlidersHorizontal,
+  Terminal,
+  X
+} from 'lucide-vue-next'
 import { limit } from '@/config/limit'
 import { isJson, collectFields, getKey, type FieldEdit } from '@/module/response'
 import { jsonSchema, type Rule } from '@/module/rule'
 import { addressMenu } from '@/renderer/tool/request-menu'
 import { openMenu, copyItem } from '@/renderer/tool/menu'
-import { fieldText } from '@/renderer/tool/request-table'
+import { curlFor, fieldText } from '@/renderer/tool/request-table'
 import { copy } from '@/renderer/tool/copy'
 import ResponseEditor from './ResponseEditor.vue'
 import BodyViewer from './BodyViewer.vue'
@@ -252,9 +324,21 @@ import { workbench } from '@/renderer/store/workbench'
 import { createDraft, formatSize, labels, isHttpsRequest } from '@/renderer/tool/traffic'
 import type { Traffic } from '@/type/traffic'
 
-const props = defineProps<{ current?: Traffic }>()
+const props = defineProps<{
+  current?: Traffic
+  /** 不传时停靠位置固定，不显示切换按钮 */
+  dock?: 'right' | 'bottom'
+}>()
 const expanded = defineModel<boolean>('expanded', { default: false })
-const emit = defineEmits<{ create: [rule: Rule]; pin: [id: string]; frames: [row: Traffic] }>()
+const emit = defineEmits<{
+  create: [rule: Rule]
+  pin: [id: string]
+  frames: [row: Traffic]
+  compose: [row: Traffic]
+  breakpoint: [row: Traffic]
+  toggleDock: []
+  close: []
+}>()
 const tabs = [
   { key: 'overview', title: '概览' },
   { key: 'request', title: '请求' },
@@ -266,9 +350,10 @@ const selectTab = (name: typeof tab.value) => {
   if (props.current) emit('pin', props.current.id)
 }
 const { detail, issue } = useDetail(
-  computed(() => (workbench.tab.value === 'network' ? props.current : undefined)),
+  computed(() => (workbench.tab.value === (props.dock ? 'network' : 'mobile') ? props.current : undefined)),
   computed(() => (tab.value === 'overview' ? 'none' : tab.value))
 )
+const curlCommand = computed(() => (props.current ? curlFor(props.current) : undefined))
 const query = computed(() => Array.from(URL.parse(props.current?.url ?? '')?.searchParams.entries() ?? []))
 const isProxyHttps = computed(() => isHttpsRequest(props.current))
 const facts = computed<[string, string][]>(() => {
@@ -281,13 +366,15 @@ const facts = computed<[string, string][]>(() => {
       value:
         request.source === 'proxy'
           ? isProxyHttps.value
-            ? '本机代理 · HTTPS 调试'
-            : '本机代理'
+            ? '本机代理 · 已解密 HTTPS'
+            : request.isPhone
+              ? 'USB 手机 · 本机代理'
+              : '本机代理'
           : request.source === 'phone'
-            ? '手机浏览器'
+            ? 'Wi-Fi 手机'
             : request.source === 'managed'
-              ? '托管浏览器（浏览器视角）'
-              : '独立调试窗口'
+              ? '调试浏览器'
+              : 'USB 手机网页'
     },
     { label: '资源类型', value: labels[request.resource] },
     { label: '请求时间', value: new Date(request.startedAt).toLocaleTimeString('zh-CN', { hour12: false }) },
@@ -317,14 +404,13 @@ const bodyHint = computed(() => {
   if (row?.status === null) return '等待响应…'
   if (row?.status === 304) return '304 · 复用浏览器缓存'
   if (row?.method === 'HEAD' || row?.status === 204 || row?.status === 205) return '此请求没有响应体'
-  if (row?.sizeBytes && row.resource === 'image') return '此记录未保存图片，请重新加载目标页'
+  if (row?.sizeBytes && row.resource === 'image') return '此记录未保存图片，请刷新网页'
   return '无响应体'
 })
 const matchingRule = computed(() => {
   const row = props.current
   if (!row) return
-  const hit = workbench.rules.value.find((rule) => rule.id === row.ruleId)
-  return hit
+  return workbench.rules.value.find((rule) => rule.id === row.ruleId)
 })
 const createRule = () =>
   emit(
@@ -352,7 +438,7 @@ const activeEdit = computed(() =>
 const responseHint = computed(() => {
   if (detail.value?.changeNote) return detail.value.changeNote
   if (!getKey(props.current) && body.value) return '当前请求方法或地址不支持从响应创建修改。'
-  if (props.current?.rule === 'mock') return '本次使用固定 JSON。停用对应规则可恢复接口响应。'
+  if (props.current?.rule === 'mock') return '这是模拟响应。停用对应规则后恢复真实响应。'
   if (props.current?.changes) return '本次已修改 ' + props.current.changes + ' 个字段，其他值来自原服务。'
   if (activeEdit.value) return '已设置 ' + activeEdit.value.fields.length + ' 项字段修改，下一次请求生效。'
   return ''
@@ -401,112 +487,140 @@ const { openSites } = useHttps()
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-left: var(--hairline);
+  background: var(--paper);
   container-type: inline-size;
 
   .heading {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
-    padding: 13px 14px 9px 20px;
+    height: var(--tool-bar);
+    padding: 0 8px 0 16px;
+    flex-shrink: 0;
+
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
     .status {
-      font: 600 12px/18px var(--mono);
+      font: 600 15px/20px var(--mono);
       color: var(--muted);
       &.is-ok {
         color: var(--recording);
+      }
+      &.is-redirect {
+        color: var(--accent-ink);
+      }
+      &.is-warn {
+        color: var(--warning);
       }
       &.is-error {
         color: var(--danger);
       }
     }
+
     .metrics {
       color: var(--muted);
-      font: 12px/18px var(--body);
+      font: 12px/18px var(--mono);
       .ellipsis();
     }
-    .expand-btn {
-      .icon-btn();
-      width: 27px;
-      min-height: 27px;
+
+    .head-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
     }
 
-    .title {
-      font: 600 15px/1.5 var(--body);
+    .icon-action {
+      .icon-btn();
     }
 
     .rule-btn {
-      .secondary();
-      margin-left: auto;
+      .tool();
       flex-shrink: 0;
-      min-height: 30px;
-      padding: 4px 10px;
+      color: var(--text);
     }
   }
 
   .address {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
-    padding: 2px 14px 9px 20px;
-    font: 13px/1.5 var(--mono);
+    padding: 0 10px 6px 16px;
+    font: 12px/1.5 var(--mono);
 
     .method {
-      .label-tag();
-      font-family: var(--mono);
+      flex-shrink: 0;
+      padding: 4px 0;
       font-weight: 600;
+      color: var(--muted);
     }
 
     .path {
       min-width: 0;
-      max-height: 78px;
+      max-height: 64px;
+      padding: 4px 0;
       overflow: auto;
       overflow-wrap: anywhere;
-      user-select: text;
+      color: var(--ink);
     }
   }
 
   .copy-btn {
     .icon-btn();
+    width: 26px;
+    min-height: 26px;
     margin-left: auto;
   }
 
   .detail-nav {
     display: flex;
-    gap: 22px;
-    padding-inline: 20px;
+    gap: 18px;
+    padding-inline: 16px;
     border-bottom: var(--hairline);
 
     .tab-btn {
-      padding: 8px 2px 9px;
+      padding: 7px 2px 8px;
       margin-bottom: -1px;
       border-bottom: 2px solid transparent;
       font: 500 13px/20px var(--body);
       color: var(--muted);
+      transition: color var(--speed);
 
       &:hover {
         color: var(--ink);
       }
 
       &.is-active {
-        border-bottom-color: var(--ink);
+        border-bottom-color: var(--accent);
         color: var(--ink);
+        font-weight: 600;
+      }
+
+      &.is-ws {
+        color: var(--violet);
       }
     }
   }
 
   .content {
     flex: 1;
-    padding: 16px 20px 24px;
+    padding: 14px 16px 24px;
     overflow: auto;
     overflow-wrap: anywhere;
 
     .group {
-      margin: 17px 0 0;
+      margin: 16px 0 0;
       &:first-child {
         margin-top: 0;
       }
       & + .view--body-viewer {
-        margin-top: 18px;
+        margin-top: 16px;
       }
       .subtitle {
         display: flex;
@@ -514,71 +628,95 @@ const { openSites } = useHttps()
         gap: 6px;
         min-height: 28px;
         font: 600 13px/20px var(--body);
+        color: var(--ink);
         cursor: pointer;
         user-select: none;
         &:hover {
-          color: var(--muted);
+          color: var(--accent-ink);
         }
       }
       &[open] .subtitle > svg {
         transform: rotate(90deg);
       }
       .count {
+        padding: 0 6px;
+        border-radius: 99px;
+        background: var(--soft);
         color: var(--muted);
-        font: 12px/18px var(--mono);
+        font: 11px/17px var(--mono);
       }
     }
+
     .sample-btn {
       .action();
       min-height: 25px;
-      padding: 2px 8px;
-
+      padding: 2px 9px;
+      border: 1px solid var(--accent-border);
       border-radius: 6px;
-      background: var(--soft);
+      background: var(--accent-soft);
       font-size: 12px;
-      font-weight: 400;
+      font-weight: 500;
+      color: var(--accent-ink);
     }
 
     .tip {
-      padding-top: 12px;
+      padding-top: 10px;
       font-size: 12px;
       color: var(--muted);
     }
 
     .change-tip {
       margin-bottom: 10px;
-      font: 12px/1.7 var(--body);
-      color: var(--muted);
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--warning-soft);
+      border: 1px solid var(--warning-border);
+      font: 12px/1.6 var(--body);
+      color: var(--text);
     }
+
     .inspect-btn {
       display: block;
       margin-top: 6px;
-      font: 500 13px/21px var(--body);
-      color: var(--ink);
+      font: 500 13px/20px var(--body);
+      color: var(--accent-ink);
       text-decoration: underline;
       text-underline-offset: 3px;
     }
+
     .tunnel {
       display: flex;
       align-items: center;
-      gap: 4px;
-      margin-bottom: 8px;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
 
       .inspect-btn {
         margin-top: 0;
       }
     }
+
     .tip.is-error {
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: var(--alert);
+      border: 1px solid var(--alert-border);
       color: var(--danger);
     }
   }
 
-  @container (max-width: 390px) {
+  @container (max-width: 400px) {
     .heading,
-    .address,
     .detail-nav,
     .content {
-      padding-inline: 14px;
+      padding-inline: 12px;
+    }
+
+    .address {
+      padding-inline: 12px;
     }
 
     .heading .metrics {

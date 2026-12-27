@@ -26,5 +26,14 @@ const createExporter =
     }
   }
 
+/** 导出文件夹时只确定位置，由调用方新建。 */
+const createFolderPicker = (selectFolder: SelectFolder) => async (destination: Destination) => {
+  const result = destinationSchema.safeParse(destination)
+  if (!result.success) throw problem('EXPORT_NAME', '请检查文件名和保存位置。')
+  const directory = await selectFolder(result.data.folder)
+  if (!directory) throw problem('EXPORT_CANCELLED', '已取消选择文件夹。')
+  return join(directory, result.data.name)
+}
+
 export type { ExportFile }
-export { createExporter }
+export { createExporter, createFolderPicker }

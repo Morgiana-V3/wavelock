@@ -1,6 +1,6 @@
 # WAVELOCK · 锁频
 
-Windows 桌面调试代理。用一条规则把开发域名指向本机服务，在原浏览器或游戏内网页刷新，再到 **网络请求** 查看实际结果。WAVELOCK 使用自己的规则引擎，无需安装 Whistle。
+Windows 桌面调试代理。写一条规则把开发域名指向本机服务，在浏览器、游戏内网页或手机上刷新，再到 **网络请求** 查看结果。WAVELOCK 使用自己的规则引擎，无需安装 Whistle。
 
 ## 启动
 
@@ -12,6 +12,8 @@ cd wavelock
 npm ci
 npm run dev
 ```
+
+`npm ci` 会下载 Electron 二进制到 `node_modules/electron/dist/`，并写入 `path.txt`。`postinstall`、`predev`、`prestart` 都会运行 `script/ensure-electron.mjs` 自动补齐缺失的二进制。若下载受网络限制，可设置 `ELECTRON_MIRROR`（如 `https://npmmirror.com/mirrors/electron/`）后重新执行 `npm run setup:electron`；详见「常见问题」中的 `Electron uninstall`。
 
 ## 把 HTTPS 开发域名接到本机
 
@@ -27,7 +29,7 @@ npm run dev
 3. 打开 **允许 HTTPS**。首次按提示为当前 Windows 用户安装调试根证书。在 **HTTPS 范围** 确认已纳入 `app.dev.test:443`。默认范围跟随当前环境中启用的具体域名。
 4. 在原浏览器刷新网页。到 **网络请求** 选中第一条文档请求，核对命中的规则、响应状态和正文。
 
-工作台会记住「允许 HTTPS」和手动站点。运行中退出，下次打开会复查 Windows 证书信任，恢复本机代理和 HTTPS。先停止代理再退出，下次仍保持停止，点击「启动代理」会恢复 HTTPS。手动关掉「允许 HTTPS」会清除自动恢复设置。系统代理、手机共享和 Agent 的单次授权不会随应用启动。
+工作台会记住「允许 HTTPS」和手动站点。运行中退出，下次打开会复查 Windows 证书信任，恢复本机代理和 HTTPS。先停止代理再退出，下次仍保持停止，打开侧栏的环境开关后会恢复 HTTPS。手动关掉「允许 HTTPS」会清除自动恢复设置。系统代理、Wi-Fi 代理和 Agent 的单次授权不会随应用启动。
 
 **检查网址** 可以在发请求前预览匹配结果。域名映射会保留原 Host。本机开发服务只提供 HTTP 时，在规则表单中保留 **允许回退到 HTTP / WS**。
 
@@ -35,14 +37,14 @@ npm run dev
 
 | 目标 | 操作 |
 | --- | --- |
-| 浏览器、游戏内网页 | 优先使用 **系统代理**。应用需要遵循 Windows 系统代理设置。 |
+| 浏览器、游戏内网页 | 优先使用 **系统代理**。应用需要遵循 Windows 系统代理设置。只接入规则里的域名和 HTTPS 范围里的站点。 |
+| 不想影响日常浏览器 | 点侧栏 **调试浏览器**，在 WAVELOCK 里打开网页，自动使用当前规则。 |
 | 只接入一个 Chrome 或 Edge 配置 | 启动代理，在浏览器开发者模式下加载已解压的 `extension/` 目录（便携版为 `浏览器扩展/`），在扩展里填写代理端口，选择 **按规则接入**。 |
-| 支持手动设置代理的客户端 | 启动代理，从 **代理设置** 复制 HTTP 代理地址或 PAC 网址。 |
-| 单独调试一页 | 在 **网络请求 → 独立窗口** 打开网页，按 `F12` 切换开发者工具。 |
-| 手机访问本机项目 | 在 **网络请求 → 手机调试** 共享本地网页，同一局域网的手机扫码打开。仅记录通过共享入口访问的流量。 |
-| 手机调试选定站点 | 启动代理并配置 HTTPS 范围，在 **网络请求 → 手机调试 → 手机系统代理** 选网卡并扫码。打开配对页后，把 PAC 地址填到手机 Wi-Fi 的自动代理中。手动模式会拒绝范围外的请求。 |
+| 支持手动设置代理的客户端 | 启动代理，从侧栏 **设置** 复制 HTTP 代理地址或 PAC 网址。 |
+| Android 手机（数据线） | 启动代理，在 **手机调试** 点「开启 USB 代理」。之后插上这台手机会自动接入。 |
+| 手机（同一 Wi-Fi） | 启动代理并打开「允许 HTTPS」，在 **手机调试** 右上角菜单选「Wi-Fi 代理」，选网卡并扫码。打开配对页后，把 PAC 地址填到手机 Wi-Fi 的自动代理中。改用手动代理时，会拒绝 HTTPS 范围外的请求。 |
 
-退出或停止代理时，WAVELOCK 会尝试恢复原系统代理配置。手动配置的客户端和浏览器扩展需要单独断开。仅在获授权的开发站点启用 HTTPS 调试，不再使用时可从 **HTTPS 范围 → 管理证书** 移除调试根证书。
+退出或停止代理时，WAVELOCK 会尝试恢复原系统代理配置。手动配置的客户端和浏览器扩展需要单独断开。请只解密你有权调试的站点。不再使用时，可从 **HTTPS 范围 → 管理证书** 移除根证书。
 
 ## 规则速查
 
@@ -60,7 +62,7 @@ $api.dev.test/user statusCode://200 resType://json resBody://({"id":1}) includeF
 - 第三行已停用。去掉行首的 `#` 后，响应延迟 300 毫秒。
 - 最后一行仅匹配指定地址的 GET 请求，返回 JSON 测试数据。
 
-域名映射、URL 转发、HTTP 上游代理、WebSocket、过滤条件与响应修改均可在规则页管理。右键规则可定位原文或查看命中请求。切换项目时，用标题旁的环境菜单隔离规则。
+域名映射、URL 转发、HTTP 上游代理、WebSocket、过滤条件与响应修改均可在规则页管理。单条规则在规则页的列表里开关。切换环境和启停代理在侧栏，其他页面也能直接使用。右键规则可定位原文或查看命中请求。不同项目的规则可以放在不同环境里，在侧栏切换。
 
 同一行可组合多项操作。未知指令会保留原文并显示警告。无法判断匹配范围或过滤条件时整行停用。全局通配符和正则无法提供具体域名时，系统代理不会自动接入所有网站。
 
@@ -134,14 +136,14 @@ app.test/old locationHref://replace:../new
 app.test/api style://color=@176640&bgColor=@e8f5ec&fontStyle=italic
 ```
 
-- `auth` 使用 HTTP Basic。可直接写 `auth://dev:demo`，或将 `dev:demo` 放到名为 `devAuth` 的 Value 中。与 2.9.85 的实际行为一致，单独用户名不会自动补冒号，查询串和内嵌 JSON 也会整体编码。使用 `auth://./dev.json` 可以读取资源目录中的 `username`、`password` 字段。请勿把真实口令提交到仓库，也不要把认证文件放在 `file` 映射公开的路径。
+- `auth` 使用 HTTP Basic。可直接写 `auth://dev:demo`，或将 `dev:demo` 保存为名为 `devAuth` 的规则资源。与 2.9.85 的实际行为一致，单独用户名不会自动补冒号，查询串和内嵌 JSON 也会整体编码。使用 `auth://./dev.json` 可以读取资源目录中的 `username`、`password` 字段。请勿把真实口令提交到仓库，也不要把认证文件放在 `file` 映射公开的路径。
 - `forwardedFor` 设置 `X-Forwarded-For`，填入 IP 或用反引号包住 `${clientIp}` 使用来访地址。
 - `locationHref` 返回一段浏览器跳转代码。相对路径按当前请求地址解析，`replace:` 会替换当前历史记录。需要 HTTP 302 时用 `redirect`。
 - `style` 标记网络列表中命中的请求。十六进制颜色以 `@` 开头，也可以用颜色名。
 
 ### 保存报文
 
-在 **规则资源** 选择本次会话专用的输出目录。输出目录与资源目录不能互相包含，切换环境后需重新选择。
+在 **规则资源** 选择本次使用的报文保存目录。输出目录与资源目录不能互相包含，切换环境后需重新选择。
 
 ```txt
 app.test/submit reqWrite://./request.json reqWriteRaw://./request.http
@@ -155,15 +157,15 @@ app.test/submit resWrite://./reply.json resWriteRaw://./reply.http
 
 默认保留重名文件。与 2.9.85 一样，`enable://forceReqWrite` 同时允许覆盖请求和响应文件。写入仅限选定目录，拒绝目录越界和可执行文件名。
 
-### 页面调试
+### 网页日志和元素检查
 
 ```txt
 app.test 127.0.0.1:8080 log://demo weinre://demo
 ```
 
-通过本机代理刷新项目，打开 **网络请求 → 网络工具 → 页面调试**。`log` 收集控制台文本、对象和未处理错误，`weinre` 可在面板点选元素查看尺寸与样式。点 **打开 Weinre** 可以使用独立的 Weinre 2 客户端。客户端与页面分别使用独立通道，仅在本机调试窗口打开期间连接。
+命中规则的网页默认会把日志发到 **控制台**，见 [控制台](#控制台)。关闭自动抓取后，用 `log` 指定要抓取的网页。`weinre` 用于元素检查，打开 **网络工具 → 元素检查** 可以点选元素，查看尺寸与样式。点 **打开 Weinre** 可以使用独立的 Weinre 2 客户端。客户端与页面分别使用独立通道，仅在 Weinre 窗口打开期间连接。
 
-页面调试支持映射到本地回环服务和本地模拟的 HTML、JavaScript，保留页面原有 CSP。简易面板每页保留最近 200 条日志，最多展示 300 个元素。
+`weinre` 只支持映射到本机服务和本地模拟的网页，带 CSP 响应头的网页不处理，最多展示 300 个元素。
 
 ### 插件变量与管道
 
@@ -207,17 +209,33 @@ api.test sniCallback://choose(dev)
 
 `tlsOptions` 设置上游连接。支持 TLS 1.2 和 1.3、密码套件、`servername`、CA、客户端证书与私钥或 PFX，保留服务端证书和原主机名校验。文件路径相对于已选定的资源目录，不从远端下载配置。
 
-`sniCallback` 用于已开启 HTTPS 调试的站点。在规则资源创建名为 `choose` 的站点证书脚本，读取 `servername` 和 `sniValue`，返回 `{cert:"site.crt",key:"site.key"}` 或 `null` 使用当前调试证书。证书需匹配站点、私钥及有效期。
+`sniCallback` 用于 HTTPS 范围里的站点。在规则资源创建名为 `choose` 的站点证书脚本，读取 `servername` 和 `sniValue`，返回 `{cert:"site.crt",key:"site.key"}` 或 `null` 使用当前调试证书。证书需匹配站点、私钥及有效期。
+
+## 控制台
+
+汇总经过 WAVELOCK 的网页日志和报错，适合打不开开发者工具的 WebView、游戏内网页，以及你平时用的浏览器。
+
+1. 在 **代理规则** 里添加网页的域名，让 App 或浏览器使用本机代理。不需要改转发目标时，写 `h5.example.com log://demo` 即可。
+2. HTTPS 网页还要打开 **允许 HTTPS**，并让 App 信任根证书。
+3. 打开或刷新网页，日志会出现在 **控制台**。可以按网页、级别和内容筛选，对象可以逐层展开。
+
+- 默认抓取命中规则的网页，包括远程网页。只匹配到 `*` 等全局规则的网页不抓取，在规则后加 `includeFilter://` 限定网站后会抓取。
+- 抓取方式是在网页开头插入一小段脚本。网页带内容安全策略（CSP）时，只额外放行这段脚本和它的回传地址，其他限制不变。网页会以 `no-store` 返回，避免浏览器缓存改动后的内容。
+- 不想改动网页时，关闭右上角的 **自动抓取**，此时只抓取规则里写了 `log://` 的网页。
+- 记录 `console` 的常用方法、未捕获的异常、Promise 错误和加载失败的资源。最近 2000 条保存在内存里，对象只记录打印当时的内容，过大时省略一部分。日志可能含有敏感信息，分享前请检查。
+- 看不到日志时，先在 **网络请求** 里确认网页的请求已被记录并解密。Worker 里的日志、由 Service Worker 缓存直接返回的网页，以及不信任用户证书的 App 无法抓取。
+- 调试浏览器自带开发者工具，不会重复抓取。在规则里写 `log://` 可以强制抓取。
 
 ## 网络请求
 
 - 选择请求查看概览、请求头、响应头和正文。文本会尝试按 JSON 格式化，图片可预览原始尺寸。
+- 标题旁的 **记录范围** 决定记录哪些请求。「只记录相关请求」包括命中规则的请求和已解密的 HTTPS 站点，调试浏览器的请求始终记录。「记录全部请求」包括所有经过 WAVELOCK 的请求。系统代理没有接入的网站不经过 WAVELOCK，两种方式都不会记录。
 - 右键请求可筛选域名、定位规则或创建规则。`Ctrl` 点选、`Shift` 连选后可批量复制地址。**暂停记录** 期间已启用的规则继续生效。
 - 保留最近 500 条记录。单份正文预览上限为 32 MiB，超过 64 KiB 的预览加密暂存，缓存总预算为 512 MiB。JSON 字段修改单独限制为 64 KiB。导出或分享前请检查敏感信息。
 
-打开 **网络请求 → 网络工具**，可以构造请求、查看 WebSocket 消息帧、设置断点、导入或导出 HAR 1.2。右键请求可编辑并重放。重放使用已记录的请求内容。断点 60 秒后自动放行。HAR 包含可用的文本和栅格图片，导入只添加历史记录，超过 500 条时较早记录会被淘汰。
+点侧栏 **网络工具**，或 **网络请求** 工具栏里的同名按钮，可以构造请求、查看 WebSocket 消息帧、检查元素、设置断点、导入或导出 HAR 1.2。右键请求可编辑并重放。重放使用已记录的请求内容。断点 60 秒后自动放行。HAR 包含可用的文本和栅格图片，导入只添加历史记录，超过 500 条时较早记录会被淘汰。
 
-手机代理仅在所选局域网网卡监听，扫码后按来源 IP 限定访问，一小时后关闭。仅在可信网络内使用。手机需要单独信任本机调试证书，结束后移除证书并关闭手机代理。忽略系统代理或固定证书的应用可能无法调试。
+Wi-Fi 代理只在所选的局域网网卡监听，扫码后按来源 IP 限定访问，一小时后关闭。请只在可信网络内使用。手机需要单独信任根证书，用完后移除证书，并关闭手机上的代理设置。忽略系统代理或固定证书的应用可能无法调试。
 
 ### 上游选择与弱网模拟
 
@@ -245,40 +263,110 @@ api.test sniCallback://choose(dev)
 
 ### 临时规则
 
-`wavelock_rules_override` 把一段规则前置于当前环境，对本机代理、系统代理、HTTPS 和独立窗口立即生效，优先于环境原文。默认 30 分钟后自动撤销，最长 240 分钟，最多同时 8 段。临时规则只在内存中，不改动原文和 `revision`，退出应用即消失。`wavelock_rules_overrides` 查看，`wavelock_rules_override_clear` 撤销。
+`wavelock_rules_override` 把一段规则前置于当前环境，对所有经过 WAVELOCK 的客户端立即生效，优先于环境原文。默认 30 分钟后自动撤销，最长 240 分钟，最多同时 8 段。临时规则只在内存中，不改动原文和 `revision`，退出应用即消失。`wavelock_rules_overrides` 查看，`wavelock_rules_override_clear` 撤销。
 
-### 托管浏览器
+### 调试浏览器
 
-在侧栏点击 **浏览器** 即可打开，窗口里是浏览器自带的新标签页，直接输入网址；地址栏、多标签页、右键菜单、开发者工具和扩展都与日常使用的 Chrome 一致。浏览器运行时再次点击会回到窗口，顶部状态条可以显示或关闭它。Agent 用 `wavelock_browser_launch` 打开的是同一个会话，未指定 `page` 时操作用户当前看到的标签页。
+点侧栏 **调试浏览器** 会在 WAVELOCK 里打开浏览器，支持多标签页、右键菜单和开发者工具。`Ctrl+L` 定位到地址栏，`F5` 刷新，`F12` 打开或关闭开发者工具。可以 **分离窗口**，也可以换成本机的 Chrome 或 Edge，Cookie 和登录状态会一起带过去。Agent 用 `wavelock_browser_launch` 打开的是同一个会话，未指定 `page` 时操作用户当前看到的标签页。
 
-独立窗口只允许同源导航，无法完成 Google 等第三方登录。托管浏览器使用本机 Chrome 或 Edge（也可用环境变量 `WAVELOCK_BROWSER` 指定 Chromium 内核浏览器），用于跑通真实登录和跨站流程：
+默认使用 WAVELOCK 内置的浏览器。`channel` 传 `chrome` 或 `edge` 时使用本机安装的浏览器，也可以用环境变量 `WAVELOCK_BROWSER` 指定其他 Chromium 内核浏览器。有些网站可能拒绝在内置浏览器里登录，这时请换成 Chrome 或 Edge：
 
 - 资料目录位于应用数据的 `managed-browser/profiles/<profile>`，与日常浏览器隔离，登录态在关闭后保留，便于复测。`wavelock_browser_profiles` 列出，`wavelock_browser_profile_clear` 经确认后删除。
 - 默认使用当前代理规则：代理未运行时按已保存端口自动启动，`localhost` 等本机地址也走规则，不需要安装浏览器扩展。`bypass` 列出直连的主机，例如 `*.example.com`。`useProxy: false` 时直连，只做页面调试。
-- 通过调试管道（`--remote-debugging-pipe`）控制，不开放调试端口。启动参数不含自动化标记。
-- 页面请求以 **托管浏览器** 来源记录，包括直连、浏览器缓存、CORS 失败和模拟响应，`source: 'managed'` 可筛选。请求头值、Cookie 和正文完整记录。
+- 使用 Chrome 或 Edge 时，通过调试管道（`--remote-debugging-pipe`）控制，不开放调试端口。启动参数不含自动化标记。
+- 页面请求以 **调试浏览器** 来源记录，包括直连、浏览器缓存、CORS 失败和模拟响应，`source: 'managed'` 可筛选。请求头值、Cookie 和正文完整记录。
 
 页面操作：`page_snapshot` 返回无障碍树，交互元素带 `ref`；`page_click`、`page_fill`、`page_press` 按 `ref`、CSS 选择器或可见文字定位，点击前检查遮挡；`page_wait` 等待元素、文字、地址、加载或网络空闲；`requests_wait` 等待指定请求完成；`page_navigate`、`page_tabs`、`page_viewport`、`page_dialog` 控制页面；`page_screenshot` 保存截图并可内联返回；`page_console` 读取控制台输出和异常；`page_cookies` 返回 Cookie 的名称、域、路径、属性和值。`page_eval` 能读取登录态，每次需要桌面确认。
 
-`wavelock_mock_set` 只作用于托管浏览器，在请求发出前拦截，可返回指定状态码和 JSON 或文本，模拟延迟、断网、连接重置、超时，并限定方法、命中次数和有效期，自动应答跨域预检。需要对所有客户端生效时改用临时规则，例如 `api.test/v1/user statusCode://500`。
+`wavelock_mock_set` 只作用于调试浏览器，在请求发出前拦截，可返回指定状态码和 JSON 或文本，模拟延迟、断网、连接重置、超时，并限定方法、命中次数和有效期，自动应答跨域预检。需要对所有客户端生效时改用临时规则，例如 `api.test/v1/user statusCode://500`。
 
 一个典型流程：
 
 1. 需要时 `wavelock_rules_override` 把线上域名临时转到本地项目。
-2. 用户点击侧栏 **浏览器**，或 Agent 调用 `wavelock_browser_launch`（可传 `url`、`profile`、`bypass`）。首次需要登录时由用户在窗口中完成。
+2. 用户点击侧栏 **调试浏览器**，或 Agent 调用 `wavelock_browser_launch`（可传 `url`、`profile`、`bypass`）。首次需要登录时由用户在窗口中完成。
 3. `wavelock_page_snapshot` 取得 `ref`，`page_fill`、`page_click` 操作，`requests_wait` 等待提交接口，`request_detail` 核对请求和响应。
 4. 用 `mock_set` 模拟失败或延迟，复查界面处理，`page_console` 查看报错。
 5. 结束后 `wavelock_browser_close`、`wavelock_rules_override_clear`。
+
+### 操作录制
+
+自己操作一遍，把整个过程交给 Agent 分析。在 **调试浏览器** 或 **手机调试** 点「录制」，操作完再点一次停止，然后点「复制给 Agent」粘贴过去。手机要先在「网页画面」里选中一个网页。
+
+- 会录下点击、输入、按键、滚动、滑动、拖动、页面跳转、对话框、网络请求和控制台日志。同时只能录一份，最长 30 分钟。
+- 默认不截图。排查样式错乱、白屏等画面问题时，在录制列表右上角打开「录制时截图」，从下次录制开始生效。Agent 自己录时传 `shots: true`。
+- 网页自己取消的请求和被浏览器拦下的统计打点不算报错。没有文字的按钮会附上类名、图标名和附近的文字，输入框的占位文字单独记录，不当作名称。
+- Agent 用 `wavelock_trace_read` 按时间读取，用 `wavelock_trace_detail` 展开请求正文，用 `wavelock_trace_list` 查看以前的录制。允许操作时也能用 `wavelock_trace_start` 和 `wavelock_trace_stop` 自己录。
+- 每份录制是应用数据 `recordings/` 下的一个文件夹：`timeline.json` 是时间线，`bodies/` 是请求和响应，开启截图时还有 `shots/`。没有接入 MCP 的 Agent 可以直接读文件夹。录制会一直保留，直到你在录制列表里删除。
+- 密码框只记录填写过，不记录内容，请求里名称像密码的字段也会隐藏。Cookie 不会录下。请求里的令牌等登录凭据留在本机的录制里，导出时默认去掉，网址里的设备标识和长串随机参数也会隐藏。网页正文、截图和其他输入内容会原样保留，分享前请检查。
+- `after` 表示 3 秒内的上一步操作，只按时间推断。成功的脚本、样式和图片请求只有摘要，没有正文。独立进程的跨站 iframe 和手机整机画面里的操作录不到。
+
+### 读取自己浏览器的控制台
+
+`wavelock_site_console` 读取 **控制台** 里的日志和报错，来自你平时使用的浏览器、WebView 或游戏内网页，不需要调试浏览器。
+
+1. 用规则匹配网页，例如 `app.dev.test 127.0.0.1:5173` 或 `h5.example.com log://agent`。Agent 可以用 `wavelock_rules_override` 临时写入。
+2. 启动代理并让浏览器走本机代理，打开或刷新网页。
+
+浏览器访问 `localhost` 默认不走代理，必须使用开发域名。iframe 会单独列出，默认返回最近打开的主页面。
+
+### USB 手机
+
+Agent 可以直接操作通过 USB 连接的 Android 手机上的网页。手机需要开启 USB 调试并保持解锁，电脑需要安装 ADB（`winget install Google.PlatformTools`）。支持手机 Chrome 和已开启调试的 App 内网页（WebView）。
+
+1. `wavelock_phone_devices` 列出手机，`wavelock_phone_connect` 请求访问。每台手机首次访问需要在桌面确认，同次接入内不再询问。允许后 Agent 能看到这台手机浏览器的全部标签页。断开手机、切换权限或退出应用会收回授权。
+2. `phone_navigate` 用 `newTab` 打开测试页并自动接入，也可以用 `phone_pages` 和 `phone_attach` 接入已有网页。网址可以直接写电脑上的开发地址，例如 `http://localhost:5173`，端口会自动映射到手机，不需要同一 Wi-Fi，也不用让项目监听局域网。页面还要访问本机其他端口（如接口服务 3000）时，用 `ports: [3000]` 一并映射。断开手机或关闭接入后映射自动清理。
+3. `phone_snapshot` 取得 `ref`，`phone_tap` 发送真实触摸，`phone_fill` 填写表单，`phone_swipe` 滚动页面或拖动滑块，`phone_console` 读取日志和异常，`phone_screenshot` 截图。
+4. 网络请求以 **USB 手机** 来源记录，用 `requests`、`requests_wait` 和 `request_detail` 查看，`source: 'usb'` 可筛选。接入前的请求不会补录，可以刷新页面重新记录。
+5. `phone_mock_set` 模拟接口响应，用法与 `mock_set` 相同，`phone_mock_list` 和 `phone_mock_clear` 查看和移除。先接入网页再设置，刷新或跳转后继续生效，断开手机或收回授权时清除。
+
+| 场景 | 参数 |
+| --- | --- |
+| 接口报错一次后恢复 | `{ url: '/api/user', status: 500, json: { error: 'db down' }, times: 1 }` |
+| 真实接口变慢 | `{ url: '/api/user', delayMs: 3000 }`，等待后仍返回真实数据 |
+| 单个接口连接失败 | `{ url: '/api/user', failure: 'connectionReset' }` |
+| 整页断网 | `{ url: '*', failure: 'internetDisconnected' }`，`navigator.onLine` 和 `offline` 事件一起变化 |
+
+模拟只影响接入的网页，不改手机网络。Service Worker 接管的请求、WebSocket 消息和独立进程的跨站 iframe 不在模拟范围内。
+
+这些工具不会改手机上的代理设置。需要让手机流量走代理规则时，在 **手机调试** 界面点一次「开启 USB 代理」。之后本机代理运行期间插上这台手机会自动接入，停止代理或拔线后断开。手动断开后不再自动接入。界面右侧的 **网络** 标签按时间显示手机请求，并标出每次点击、滑动引出了哪些请求。手机和界面共用一个网页调试会话，Agent 接入其他网页时界面会跟着切换。
 
 ## 常见问题
 
 | 现象 | 优先检查 |
 | --- | --- |
-| 完全看不到请求 | 确认已启动代理、客户端已接入、规则域名正确，再检查记录范围、筛选项和暂停状态。 |
+| 完全看不到请求 | 确认已启动代理、客户端已接入、规则域名正确，再检查记录范围、筛选项和暂停状态。系统代理只接入规则里的域名和 HTTPS 范围里的站点。 |
 | 只有 CONNECT 200 | 隧道已建立。检查 HTTPS 开关、证书信任、来源域名与端口，重新建立连接后再查看。 |
 | 出现 ECONNREFUSED | 确认目标服务已启动。示例中 8080 是项目端口，8899 是代理监听端口。 |
 | Vite 拒绝访问 | 在项目的 `server.allowedHosts` 中加入实际开发域名。 |
 | MCP 提示 OFFLINE | 检查工作台、Agent 接入开关和客户端配置路径。代理监听和 MCP 连接可分别运行。 |
+| `error during start dev server and electron app: Error: Electron uninstall` | Electron 二进制缺失，见下方说明。 |
+
+### Electron uninstall
+
+`electron-vite` 启动 Electron 前直接读取 `node_modules/electron/path.txt`，找不到文件或对应的 `node_modules/electron/dist/` 可执行文件就会抛出 `Error: Electron uninstall`。常见原因是安装依赖时使用了 `--ignore-scripts`、设置了 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`，或 Electron 二进制下载失败（网络受限 / 代理）。
+
+直接修复（会优先使用 `%LOCALAPPDATA%\electron\Cache` 中已缓存的 zip，无需重新下载）：
+
+```powershell
+npm run setup:electron
+npm run dev
+```
+
+如果本地没有缓存、需要从镜像下载，先设置镜像变量再运行：
+
+```powershell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+npm run setup:electron
+```
+
+也可以彻底重装依赖（不要加 `--ignore-scripts`）：
+
+```powershell
+Remove-Item -Recurse -Force node_modules\electron
+npm ci
+```
+
+手动指定已有的 Electron 可执行文件时，可设置 `ELECTRON_EXEC_PATH` 指向 `electron.exe`，`electron-vite` 会跳过 `path.txt` 检查。
 
 ## 开发与验证
 
@@ -293,7 +381,15 @@ api.test sniCallback://choose(dev)
 | `npm run test:parity` | 核对路由、认证、跳转、响应以及目录和落盘内容。可选设置 `WAVELOCK_WHISTLE_REF` 为独立安装 Whistle 2.9.85 的目录（包含 `node_modules`），在单独进程里重新核对基准 |
 | `npm run build` / `npm start` | 构建到 `out/`，再启动预览 |
 | `npm run test:editor` / `npm run test:system` | 分别验证规则编辑和系统代理 |
-| `npm run test:managed-desktop` | 用本机 Chrome 或 Edge 验证临时规则、托管浏览器、页面操作和模拟响应 |
+| `npm run test:desktop` | 用隔离的用户目录走一遍主要流程：规则、导入、端口冲突、记录与筛选、导出、环境、浏览器扩展、HTTPS 和重启恢复 |
+| `npm run test:managed-desktop` | 用本机 Chrome 或 Edge 验证临时规则、调试浏览器、页面操作和模拟响应 |
+| `npm run test:phone-desktop` | 用已连接的 Android 手机验证手机工具，会新开并关闭一个测试标签页 |
+| `npm run test:phone-screen` | 用已连接的 Android 手机验证整机画面的帧率、触摸延迟和拖动，会新开并关闭一个测试标签页 |
+| `npm run test:phone-console` | 用已连接的 Android 手机验证控制台对象展开，会新开并关闭一个测试标签页 |
+| `npm run test:browser-desktop` | 验证调试浏览器的开发者工具停靠、快捷键、右键菜单，以及弹窗打开时的画面 |
+| `npm run test:console` | 验证控制台页面，包括带 CSP 的远程网页、对象展开、筛选和自动抓取开关 |
+| `npm run test:trace` | 验证调试浏览器和手机网页的操作录制，手机用模拟的 ADB 代替，需要安装 Chrome |
+| `npm run test:phone-network` | 用模拟的 ADB 验证手机自动接入和「网络」标签，不需要手机 |
 | `npm run package:win` | 生成 `release/WAVELOCK-<版本号>/` 便携目录 |
 
 依赖、构建输出、调试截图、日志、证书和本机配置不进入版本库。

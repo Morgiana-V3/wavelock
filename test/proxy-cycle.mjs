@@ -54,7 +54,7 @@ try {
   const sites = Array.from({ length: 6 }, (_, i) => 'https://app' + i + '.test')
   await button('HTTPS 范围').click()
   await page.getByLabel('跟随代理规则', { exact: true }).uncheck()
-  await page.getByLabel('HTTPS 调试站点').fill(sites.join('\n'))
+  await page.getByLabel('HTTPS 站点', { exact: true }).fill(sites.join('\n'))
   await button('开启 HTTPS').click()
   await toggle(true).waitFor()
   const { port } = (await snapshot()).proxy

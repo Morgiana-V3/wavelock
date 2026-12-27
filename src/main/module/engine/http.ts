@@ -12,6 +12,7 @@ import { mockFile, loadResponseFiles } from './mock-file'
 import { planTrailers, type TrailerPlan } from './trailers'
 import { sendH2 } from './h2'
 import { pace, upload } from './speed'
+import { acceptEncoding, canDecode, injectPage, isPageRequest } from './inject'
 import { limit } from '@/config/limit'
 import { getErrorCode } from '@/main/lib/result'
 import { openRequest, prepareHttp, routeFor, type Options } from './connection'
@@ -36,6 +37,10 @@ type Input = Options & {
   request?: IncomingMessage
 }
 
+/** 命中规则的网页默认抓取日志，请求前就要避免拿到缓存和无法解压的内容。 */
+const shouldWatch = (plan: Plan, input: Options & { pages?: Pages }) =>
+  isPageRequest(input.headers) && !!input.pages?.isWatching(plan)
+
 const prepare = async (url: URL, plan: Plan, input: Options) => {
   const route = routeFor(url, plan)
   updateParams(route.url, plan)
@@ -47,9 +52,10 @@ const prepare = async (url: URL, plan: Plan, input: Options) => {
     delete headers.authorization
   }
   delete headers['proxy-authorization']
-  if (plan.actions.some((op) => op.type === 'log' || op.type === 'weinre')) {
+  if (plan.actions.some((op) => op.type === 'log' || op.type === 'weinre') || shouldWatch(plan, input)) {
     delete headers['if-none-match']
     delete headers['if-modified-since']
+    headers['accept-encoding'] = acceptEncoding(headers['accept-encoding'])
   }
   const auth = plan.actions.find((op) => op.type === 'auth' && /^auth:\/\/[^{(=?&]+\.json$/i.test(op.raw))
   if (auth && !stripAuth) {
@@ -250,15 +256,25 @@ const send = async (url: URL, input: Input): Promise<Reply> => {
     }
     const type = String(headers['content-type'])
     const script = /^(application|text)\/(?:x-)?(?:java|ecma)script\b/i.test(type)
-    const tag =
-      code === 200 &&
-      (script || /^text\/html\b/i.test(type)) &&
-      !headers['content-disposition'] &&
-      !headers['content-security-policy']
-        ? input.pages?.open(plan, url, localFile, script)
-        : undefined
+    // 开发服务常对图标、接口等未知路径返回首页，只给浏览器打开的页面注入。
+    const accept = String(input.headers.accept ?? 'text/html')
+    const html = /^text\/html\b/i.test(type) && accept.includes('text/html')
+    const canInject =
+      code === 200 && (script || html) && !headers['content-disposition'] && canDecode(headers)
+    const opened = canInject
+      ? input.pages?.open(plan, url, {
+          localFile,
+          script,
+          hasPolicy: !!headers['content-security-policy'],
+          isPage: isPageRequest(input.headers)
+        })
+      : undefined
+    const tag = typeof opened === 'string' ? opened : undefined
+    const page = typeof opened === 'object' ? opened : undefined
+    const deliverPage = async (reply: Reply) =>
+      deliver(page ? Object.assign(await injectPage(reply, headers, page), { statusCode: code }) : reply)
     const data = responseBody(plan, type)
-    if (!tag && data === undefined && !needsBody(plan, 'res', type)) return deliver(response)
+    if (!tag && data === undefined && !needsBody(plan, 'res', type)) return deliverPage(response)
     if (data !== undefined) {
       response.destroy()
       delete headers['content-encoding']
@@ -266,7 +282,7 @@ const send = async (url: URL, input: Input): Promise<Reply> => {
     const bytes = data !== undefined ? Buffer.from(data) : await readBuffer(response, limit.downloadBytes)
     const result = await transform(bytes, headers, plan, 'res', tag)
     if (tag) headers['cache-control'] = 'no-store'
-    return deliver(local(code, headers, result))
+    return deliverPage(local(code, headers, result))
   } catch (error) {
     response.destroy()
     throw error

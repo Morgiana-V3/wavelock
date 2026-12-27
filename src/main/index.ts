@@ -3,14 +3,22 @@ import { dirname, join } from 'node:path'
 import { app, BrowserWindow, dialog, Menu, shell, nativeTheme } from 'electron'
 import icon from '@/assets/image/logo--wave.png?asset'
 import { runtime } from '@/config/runtime'
+import type { Destination } from '@/module/export'
 import { channel } from '@/config/channel'
-import { createExporter } from '@/main/lib/export'
+import { createExporter, createFolderPicker } from '@/main/lib/export'
 import { getErrorCode, problem } from '@/main/lib/result'
 import { createWindowsCertificate } from '@/main/module/certificate'
 import { createAgent } from '@/main/module/mcp'
 import { createWorkbench, registerRoute } from '@/main/module/workbench'
 
 let mainWindow: BrowserWindow | undefined
+
+process.on('uncaughtException', (error) => {
+  console.error('[WAVELOCK uncaughtException]', error)
+})
+process.on('unhandledRejection', (reason) => {
+  console.error('[WAVELOCK unhandledRejection]', reason)
+})
 
 const launch = async () => {
   Menu.setApplicationMenu(null)
@@ -38,14 +46,27 @@ const launch = async () => {
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.webContents.session.setPermissionRequestHandler((_sender, _permission, callback) => callback(false))
 
-  const exportFile = createExporter(async (folder) => {
+  const selectFolder = async (folder: Destination['folder']) => {
     if (folder !== 'browse') return app.getPath(folder)
     const result = await dialog.showOpenDialog(window, {
       title: '选择保存位置',
       properties: ['openDirectory', 'createDirectory']
     })
     return result.canceled ? undefined : result.filePaths[0]
-  })
+  }
+  const exportFile = createExporter(selectFolder)
+  const extraWindows = new Set<BrowserWindow>()
+  const broadcastUpdate = (snapshot: unknown) => {
+    if (!window.isDestroyed()) {
+      window.webContents.send(channel.update, snapshot)
+    }
+    for (const extra of extraWindows) {
+      if (!extra.isDestroyed()) {
+        extra.webContents.send(channel.update, snapshot)
+      }
+    }
+  }
+
   const workbench = await createWorkbench({
     system: {
       directory: app.getPath('userData'),
@@ -53,14 +74,29 @@ const launch = async () => {
     },
     certificate: createWindowsCertificate(exportFile),
     exportFile,
+    pickFolder: createFolderPicker(selectFolder),
+    openFolder: async (path) => {
+      if (await shell.openPath(path)) throw problem('OPEN_FOLDER', '无法打开录制文件夹。')
+    },
     settingsPath: join(app.getPath('userData'), 'profiles-v3.json'),
     previousPath: join(app.getPath('userData'), 'profiles-v2.json'),
     firstPath: join(app.getPath('userData'), 'profiles.json'),
     legacyPath: join(app.getPath('userData'), 'settings.json'),
     getMaximized: () => !window.isDestroyed() && window.isMaximized(),
-    onChange: (snapshot) => {
+    getMainWindow: () => (window.isDestroyed() ? undefined : window),
+    onRegisterWindow: (extra) => {
+      extraWindows.add(extra)
+      const cleanup = () => extraWindows.delete(extra)
+      extra.once('closed', cleanup)
+      return () => {
+        extra.off('closed', cleanup)
+        extraWindows.delete(extra)
+      }
+    },
+    onChange: broadcastUpdate,
+    onUsbEvent: (event) => {
       if (!window.isDestroyed()) {
-        window.webContents.send(channel.update, snapshot)
+        window.webContents.send(channel.usbEvent, event)
       }
     },
     openProject: async (value) => {
@@ -104,7 +140,7 @@ const launch = async () => {
       if (!window.isDestroyed()) window.webContents.send(channel.update, state)
     }
   })
-  const unregister = registerRoute(window, workbench, agent)
+  const unregister = registerRoute(window, workbench, agent, extraWindows)
   window.on('maximize', workbench.schedule)
   window.on('unmaximize', workbench.schedule)
   // 代理进程仍在服务时先归还系统配置，异常退出由守护程序的管道断开兜底。
@@ -151,8 +187,8 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(launch)
     .catch((error) => {
-      console.error('工作台启动失败', getErrorCode(error))
-      dialog.showErrorBox('WAVELOCK', '工作台无法启动，请检查安装文件。')
+      console.error('启动失败', getErrorCode(error))
+      dialog.showErrorBox('WAVELOCK', 'WAVELOCK 无法启动，请检查安装文件是否完整。')
       app.quit()
     })
 }

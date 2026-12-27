@@ -1,4 +1,4 @@
-/** 将代理、独立窗口和手机收到的字节转成同一种有界预览，不重新请求资源。 */
+/** 将代理、调试浏览器和手机收到的字节转成同一种有界预览，不重新请求资源。 */
 import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib'
 import { limit } from '@/config/limit'
 import type { PreviewSource } from '@/type/traffic'

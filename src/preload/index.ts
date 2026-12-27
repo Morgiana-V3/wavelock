@@ -12,11 +12,22 @@ const desktop: Desktop = {
     ipcRenderer.on(channel.mcpEvent, receive)
     return () => ipcRenderer.off(channel.mcpEvent, receive)
   },
+  onUsb: (handler) => {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      event: import('@/module/debug').UsbInspectEventInfo
+    ) => handler(event)
+    ipcRenderer.on(channel.usbEvent, receive)
+    return () => ipcRenderer.off(channel.usbEvent, receive)
+  },
   snapshot: () => ipcRenderer.invoke(channel.snapshot),
   run: (command) => ipcRenderer.invoke(channel.run, command),
   preview: (text) => ipcRenderer.invoke(channel.preview, text),
   inspect: (input) => ipcRenderer.invoke(channel.inspect, input),
   detail: (id, side) => ipcRenderer.invoke(channel.detail, id, side),
+  trace: (id) => ipcRenderer.invoke(channel.trace, id),
+  traceDetail: (id, event) => ipcRenderer.invoke(channel.traceDetail, id, event),
+  still: (surface) => ipcRenderer.invoke(channel.still, surface),
   subscribe: (onChange) => {
     const receive = (_event: Electron.IpcRendererEvent, state: Update) => onChange(state)
     ipcRenderer.on(channel.update, receive)

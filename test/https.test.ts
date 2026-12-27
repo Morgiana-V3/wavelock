@@ -21,11 +21,11 @@ import { createRoot, addSites, issue, wipe } from '@/main/module/certificate/ide
 import { selectIdentity, tlsOptions } from '@/main/module/engine/tls-options'
 import { createCertificateService, type CertificatePlatform } from '@/main/module/certificate/service'
 import { openProxy } from '@/main/module/proxy'
-import { server } from '@/main/lib/server'
+import { server } from './fixtures/server'
 import type { Rule } from '@/module/rule'
 
 const checkHost = new URL(checkSite).host
-const createFixture = async (sites = [checkSite]) => {
+const createFixture = async (sites = [checkSite], engine?: ReturnType<typeof createEngine>) => {
   const directory = await mkdtemp(join(tmpdir(), 'wavelock-cert-'))
   const data = new Map<string, string>()
   let trusted = false
@@ -55,7 +55,13 @@ const createFixture = async (sites = [checkSite]) => {
   }
   const rules: Rule[] = []
   const capture = createCapture(vi.fn())
-  const proxy = await openProxy({ port: 0, capture, getRules: () => rules, isRecordingAll: () => false })
+  const proxy = await openProxy({
+    port: 0,
+    engine,
+    capture,
+    getRules: () => rules,
+    isRecordingAll: () => false
+  })
   const options = {
     platform,
     activate: proxy.startHttps,
@@ -85,10 +91,10 @@ const createFixture = async (sites = [checkSite]) => {
     await prepare()
     await enable()
   }
-  const tunnel = async (host = checkHost, port = 443): Promise<Socket> => {
+  const tunnel = async (host = checkHost, port = 443, entry = proxy.port): Promise<Socket> => {
     const req = request({
       host: '127.0.0.1',
-      port: proxy.port,
+      port: entry,
       method: 'CONNECT',
       path: host + ':' + port,
       agent: false
@@ -150,6 +156,55 @@ const mock = (path: string): Rule => ({
 
 /** 本机入口测试只使用临时配置和测试进程专用的 CA。 */
 describe('项目调试与证书信任', () => {
+  it('HTTPS 网页同样自动抓取日志，HTTP/2 下也能回传', async () => {
+    const site = 'https://h5.test'
+    const origin = createServer((_request, response) =>
+      response
+        .writeHead(200, { 'content-type': 'text/html', 'content-security-policy': "default-src 'self'" })
+        .end('<html><head></head><body>ok</body></html>')
+    )
+    origin.listen(0, '127.0.0.2')
+    await once(origin, 'listening')
+    const address = origin.address()
+    if (!address || typeof address === 'string') throw new Error('无端口')
+    const engine = createEngine()
+    onTestFinished(() => {
+      origin.close()
+      engine.close()
+    })
+    engine.pages.watch(true)
+    await engine.apply('h5.test http://127.0.0.2:' + address.port)
+    const { start, tunnel, getRoot } = await createFixture([site], engine)
+    await start()
+    const tls = connectTls({
+      socket: await tunnel('h5.test'),
+      servername: 'h5.test',
+      ca: new X509Certificate(getRoot()).toString(),
+      ALPNProtocols: ['h2']
+    })
+    await once(tls, 'secureConnect')
+    const session = connectHttp2(site, { createConnection: () => tls })
+    onTestFinished(() => session.destroy())
+    const send = async (headers: Record<string, string>, body = '') => {
+      const stream = session.request({ ':authority': 'h5.test', ...headers })
+      if (body) stream.end(body)
+      const [fields] = await once(stream, 'response')
+      let text = ''
+      for await (const chunk of stream) text += chunk
+      return { status: fields[':status'], fields, text }
+    }
+    const page = await send({ ':path': '/', ':method': 'GET', accept: 'text/html' })
+    expect(page.fields['content-security-policy']).toContain("script-src 'self' 'sha256-")
+    const path = /data-endpoint="([^"]+)"/.exec(page.text)![1]
+    const report = { path: '/', frame: false, nodes: [], entries: [{ level: 'log', text: 'over https' }] }
+    const reply = await send(
+      { ':path': path, ':method': 'POST', origin: site, 'content-type': 'application/json' },
+      JSON.stringify(report)
+    )
+    expect(reply.status).toBe(200)
+    expect(engine.pages.read().entries.map((item) => item.text)).toEqual([site + '/', 'over https'])
+  })
+
   it('HTTP/2 经 CONNECT 读写路径与方法，并检查每个流的目标', async () => {
     const { start, tunnel, getRoot, rules } = await createFixture()
     rules.push(mock('/mock'))
@@ -177,6 +232,39 @@ describe('项目调试与证书信任', () => {
       if (expected === 203) expect(text).toContain('从工作台修改')
     }
     session.close()
+  })
+  it('手机入口的 HTTPS 请求带有手机标记，HTTP/1 与 HTTP/2 一致', async () => {
+    const { start, tunnel, getRoot, proxy, capture } = await createFixture()
+    await start()
+    const entry = await proxy.openPhone()
+    expect(entry).not.toBe(proxy.port)
+    expect(await proxy.openPhone()).toBe(entry)
+    const open = async (protocol: string, port: number) => {
+      const tls = connectTls({
+        socket: await tunnel(checkHost, 443, port),
+        servername: checkHost,
+        ca: new X509Certificate(getRoot()).toString(),
+        ALPNProtocols: [protocol]
+      })
+      await once(tls, 'secureConnect')
+      return tls
+    }
+    for (const port of [entry, proxy.port]) {
+      const plain = await open('http/1.1', port)
+      plain.end(`GET /one HTTP/1.1\r\nHost: ${checkHost}\r\nConnection: close\r\n\r\n`)
+      for await (const _ of plain) void _
+      const tls = await open('h2', port)
+      const session = connectHttp2(checkSite, { createConnection: () => tls })
+      const stream = session.request({ ':path': '/two' })
+      for await (const _ of stream) void _
+      session.close()
+    }
+    expect(capture.getRequests().map((row) => [new URL(row.url).pathname, row.source, row.isPhone])).toEqual([
+      ['/one', 'proxy', true],
+      ['/two', 'proxy', true],
+      ['/one', 'proxy', undefined],
+      ['/two', 'proxy', undefined]
+    ])
   })
   it('区分本地项目与已有的 HTTPS 站点', () => {
     const input = parseProject('localhost:5173/app?key=42\nhttps://api.dev.test/v1')
@@ -314,7 +402,7 @@ describe('项目调试与证书信任', () => {
     expect(JSON.parse((await read()).body).name).toBe('updated')
     rules.push({ ...mock('/api/test'), site: local.origin })
     expect((await read()).status).toBe(203)
-    expect(await send('/api/status')).toContain('HTTPS 调试已连接')
+    expect(await send('/api/status')).toContain('HTTPS 已连接')
     cert.disable()
     expect(proxy.edits.snapshot()).toHaveLength(0)
     expect(cert.getProjectUrl()).toBeUndefined()
@@ -373,8 +461,7 @@ describe('本机调试范围与证书', () => {
       { ...base, site: '**.another.example' },
       { ...base, site: 'http://plain.example' },
       { ...base, site: 'skipped.example', action: { kind: 'skip' } },
-      { ...base, site: 'inactive.example', isEnabled: false },
-      { ...base, site: '@demo' }
+      { ...base, site: 'inactive.example', isEnabled: false }
     ]
     expect(getRuleSites(rules)).toEqual(['https://app.example', 'https://api.example:8443'])
   })
@@ -418,7 +505,7 @@ describe('本机调试范围与证书', () => {
     rules.push(api)
     await cert.syncRules()
     expect(cert.snapshot().activeSites).toEqual([checkSite])
-    expect(await send('/api/status')).toContain('HTTPS 调试已连接')
+    expect(await send('/api/status')).toContain('HTTPS 已连接')
   })
 
   it('自动跟随不超过范围上限，无法更新时停止解密旧环境', async () => {
@@ -497,7 +584,7 @@ describe('本机调试范围与证书', () => {
     await cert.run({ kind: 'exportCertificate', destination: { folder: 'downloads', name: 'root' } })
     expect(new X509Certificate(getRoot()).fingerprint256).toBe(fingerprint)
     await apply([checkSite])
-    expect(await send('/api/status')).toContain('HTTPS 调试已连接')
+    expect(await send('/api/status')).toContain('HTTPS 已连接')
     const entry = capture.getRequests()[0]
     proxy.edits.run({
       kind: 'saveFields',
@@ -818,7 +905,7 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     const path = '/api/status?token=example-private'
     const first = await send(path)
     expect(first).toContain('HTTP/1.1 200')
-    expect(first).toContain('HTTPS 调试已连接')
+    expect(first).toContain('HTTPS 已连接')
     const [row] = capture.getRequests()
     expect(row).toMatchObject({ method: 'GET', status: 200, source: 'proxy' })
     const detail = capture.getDetail(row.id)
@@ -831,9 +918,9 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
     expect(second).toContain('从工作台修改')
     expect(capture.getRequests().at(-1)).toMatchObject({ rule: 'mock', ruleId: rules[0].id })
     rules[0].isEnabled = false
-    expect(await send(path)).toContain('HTTPS 调试已连接')
+    expect(await send(path)).toContain('HTTPS 已连接')
     rules[0] = { ...mock('/api/status'), action: { kind: 'skip' } }
-    expect(await send(path)).toContain('HTTPS 调试已连接')
+    expect(await send(path)).toContain('HTTPS 已连接')
     expect(capture.getRequests()).toHaveLength(3)
     expect(cert.snapshot().connections).toBe(4)
   })
@@ -890,7 +977,7 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
         })
       }
       await start()
-      expect(await send('/shared/asset.js')).toContain('HTTPS 调试已连接')
+      expect(await send('/shared/asset.js')).toContain('HTTPS 已连接')
       expect(capture.getRequests()).toHaveLength(0)
       expect(await send('/dev/?hot=1')).toContain('local')
       expect(received[0]).toEqual([
@@ -1110,16 +1197,16 @@ describe('当前客户端通过本机代理调试已选择的 HTTPS 站点', () 
         action: { kind: 'forward', origin: 'http://' + address + '/local/', replacePrefix: true }
       })
       await start()
-      expect(await send('/api/status')).toContain('HTTPS 调试已连接')
+      expect(await send('/api/status')).toContain('HTTPS 已连接')
       const result = await send('/api/status?ok=1', 'api.dev.test:8443', 'api.dev.test', 8443)
       expect(result).toContain('HTTP/1.1 200')
       expect(received).toEqual([
         [address, '/local/status?ok=1', 'Bearer example-private', 'test=example-private']
       ])
       expect(capture.getRequests().at(-1)).toMatchObject({ rule: 'forward', status: 200 })
-      expect(
-        capture.getDetail(capture.getRequests().at(-1)!.id)?.requestHeaders.authorization
-      ).toBe('Bearer example-private')
+      expect(capture.getDetail(capture.getRequests().at(-1)!.id)?.requestHeaders.authorization).toBe(
+        'Bearer example-private'
+      )
     }
   )
   it('新增 HTTPS 范围时使对应的旧隧道重连，保留同一主机其他端口的连接', async () => {

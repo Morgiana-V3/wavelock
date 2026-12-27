@@ -46,7 +46,7 @@
         </div>
         <div class="line">
           <b>请求头</b>
-          <span class="grow">填入已记录的请求内容</span>
+          <span class="grow">{{ row ? '已填入所选请求的内容' : '每行一个' }}</span>
           <button
             v-if="row"
             @click="fill"
@@ -86,55 +86,25 @@
             v-model="pageId"
             class="grow"
             aria-label="调试页面"
-            @change="selectPage"
+            @change="refreshPages()"
           >
             <option
               v-for="item in pages"
               :key="item.id"
               :value="item.id"
             >
-              {{ item.origin }} · {{ item.log || item.weinre }} · {{ item.id.slice(0, 4) }}
+              {{ item.origin }} · {{ item.weinre }} · {{ item.id.slice(0, 4) }}
             </option>
           </select>
-          <button
-            v-if="page.log"
-            :aria-pressed="!showDom"
-            @click="showDom = false"
-          >
-            日志
-          </button>
-          <button
-            v-if="page.weinre"
-            :aria-pressed="showDom"
-            @click="showDom = true"
-          >
-            元素
-          </button>
-          <button
-            v-if="page.weinre"
-            @click="call({ kind: 'weinre', id: page.id })"
-          >
-            打开 Weinre
-          </button>
-          <button
-            v-if="showDom"
-            @click="refreshPages(-1)"
-          >
-            取消高亮
-          </button>
-          <button
-            v-else
-            @click="refreshPages(undefined, true)"
-          >
-            清空日志
-          </button>
+          <button @click="call({ kind: 'weinre', id: page.id })">打开 Weinre</button>
+          <button @click="refreshPages(-1)">取消高亮</button>
         </div>
         <Inbox
           v-else
           class="empty"
-          aria-label="在本地开发页启用 log://demo 或 weinre://demo 后刷新"
+          aria-label="在规则里给本机页面加上 weinre://demo，保存后刷新网页"
         />
-        <template v-if="page && showDom">
+        <template v-if="page">
           <button
             v-for="(node, index) in page.nodes"
             :key="index"
@@ -147,20 +117,6 @@
             <span>{{ node.box }}</span>
             <span class="grow">{{ node.css }}</span>
           </button>
-        </template>
-        <template v-else-if="page">
-          <input
-            v-model="logFilter"
-            placeholder="筛选日志"
-          />
-          <div
-            v-for="(entry, index) in logs"
-            :key="index"
-            class="packet"
-          >
-            <span>{{ new Date(entry.at).toLocaleTimeString() }} · {{ entry.level }}</span>
-            <pre>{{ entry.text }}</pre>
-          </div>
         </template>
       </template>
       <SocketPanel
@@ -265,13 +221,19 @@
             >
               {{ a.name }} · {{ a.ip }}
             </option>
+            <option
+              v-if="!state?.addresses.length"
+              value=""
+            >
+              没有可用的局域网网卡，请先连接 Wi-Fi 或网线
+            </option>
           </select>
           <button
             class="primary"
             :disabled="!address && !info.lan"
             @click="lan"
           >
-            {{ info.lan ? '停止手机代理' : '开始配对' }}
+            {{ info.lan ? '停止 Wi-Fi 代理' : '开始配对' }}
           </button>
         </div>
         <template v-if="info.lan">
@@ -279,7 +241,7 @@
             v-if="info.lan.qr"
             class="qr"
             :src="info.lan.qr"
-            alt="手机代理配对二维码"
+            alt="Wi-Fi 代理配对二维码"
           />
           <b>
             {{ info.lan.isPaired ? '已配对' : '请先用手机扫码' }} ·
@@ -287,10 +249,11 @@
           </b>
           <code v-if="info.lan.isPaired">{{ info.lan.origin }}/proxy.pac</code>
           <span>
-            在 Wi-Fi 的自动代理中填入 PAC 地址。手动模式仅选定站点可用。结束后关闭代理，配对一小时后失效。
+            在手机 Wi-Fi 的「自动代理」里填写这个 PAC 地址。改用手动代理时，只能打开「HTTPS
+            范围」里的站点。用完请在手机上关闭代理，一小时后也会自动失效。
           </span>
         </template>
-        <span v-else>请先启用 HTTPS，在可信局域网内配对自己的测试手机。</span>
+        <span v-else>请先打开「允许 HTTPS」。只在可信的局域网里使用。</span>
       </template>
       <p
         v-if="message"
@@ -303,7 +266,7 @@
 </template>
 <script setup lang="ts">
 /** 从请求快照创建草稿。切换工具不会把流量中的值自动发送给其他站点。 */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Inbox, SendHorizontal } from 'lucide-vue-next'
 import Dialog from '@/renderer/component/Dialog.vue'
 import SocketPanel from './SocketPanel.vue'
@@ -314,10 +277,10 @@ import type { PageState } from '@/module/debug'
 const tabs = {
   compose: '构造请求',
   frames: '消息帧',
-  pages: '页面调试',
+  pages: '元素检查',
   pause: '断点',
   har: 'HAR',
-  lan: '手机代理'
+  lan: 'Wi-Fi 代理'
 }
 type Tab = keyof typeof tabs
 const props = defineProps<{ initial: Tab; row?: Traffic; ids: string[] }>()
@@ -338,6 +301,13 @@ const match = ref(props.row?.url.split('?')[0] ?? ''),
   edits = ref<Record<string, string>>({})
 const address = ref(state.value?.addresses[0]?.ip ?? ''),
   picker = ref<HTMLInputElement>()
+// 网卡断开或换网后，原来选中的地址可能已经不存在。
+watch(
+  () => state.value?.addresses ?? [],
+  (items) => {
+    if (!items.some((item) => item.ip === address.value)) address.value = items[0]?.ip ?? ''
+  }
+)
 const pretty = (s?: string) => {
   try {
     return JSON.stringify(JSON.parse(s || ''), null, 2)
@@ -353,26 +323,13 @@ const call = async (cmd: DebugCommand) => {
 let revision = 0
 const pages = ref<PageState[]>([])
 const pageId = ref('')
-const showDom = ref(false)
-const logFilter = ref('')
 const page = computed(() => pages.value.find((item) => item.id === pageId.value))
-const logs = computed(() =>
-  page.value?.entries.filter((item) => item.text.includes(logFilter.value)).reverse()
-)
-const refreshPages = async (highlight?: number, clear?: boolean) => {
+const refreshPages = async (highlight?: number) => {
   const current = ++revision
-  const snapshot = await call({ kind: 'pages', id: pageId.value || undefined, highlight, clear })
+  const snapshot = await call({ kind: 'pages', id: pageId.value || undefined, highlight })
   if (current !== revision || !snapshot?.pages) return
-  pages.value = snapshot.pages
-  if (!page.value) {
-    pageId.value = pages.value[0]?.id ?? ''
-    showDom.value = !pages.value[0]?.log
-  }
-}
-const selectPage = () => {
-  showDom.value = !page.value?.log
-  logFilter.value = ''
-  void refreshPages()
+  pages.value = snapshot.pages.filter((item) => item.weinre)
+  if (!page.value) pageId.value = pages.value[0]?.id ?? ''
 }
 const refresh = async () => {
   if (tab.value === 'pages') await refreshPages()
@@ -458,7 +415,7 @@ const download = async () => {
 let timer: ReturnType<typeof setInterval>
 onMounted(async () => {
   if (typeof window.wavelock.debug !== 'function') {
-    message.value = '请重启开发版，加载新版调试服务。'
+    message.value = '请重启 WAVELOCK 后再试。'
     return
   }
   timer = setInterval(refresh, 850)
@@ -487,29 +444,48 @@ onUnmounted(() => clearInterval(timer))
     gap: 6px;
   }
   nav {
-    border-bottom: var(--hairline);
-    padding-bottom: 10px;
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border: var(--hairline);
+    border-radius: 8px;
+    background: var(--rail);
     flex-wrap: wrap;
+    .segment-mark(6px);
+  }
+  nav button {
+    position: relative;
+    border-radius: 6px;
+    min-height: 28px;
+    padding: 0 11px;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  nav button:hover {
+    color: var(--ink);
+    background: var(--soft);
+  }
+  nav button[aria-pressed='true'] {
+    .segment-active();
+    font-weight: 600;
   }
   button {
-    border-radius: 8px;
+    border-radius: 6px;
     min-height: 30px;
     padding: 0 10px;
     white-space: nowrap;
   }
-  button:hover,
-  button[aria-pressed='true'] {
+  button:hover {
     background: var(--soft);
   }
-  button[aria-pressed='true'] {
-    font-weight: 600;
-  }
   .primary {
-    background: var(--ink);
-    color: white;
+    background: var(--primary);
+    color: var(--primary-ink);
   }
   .primary:hover {
-    background: var(--text);
+    background: var(--primary-hover);
+    color: var(--primary-ink);
   }
   .grow {
     min-width: 0;
@@ -522,7 +498,7 @@ onUnmounted(() => clearInterval(timer))
   textarea,
   select {
     border: var(--border);
-    border-radius: 8px;
+    border-radius: 6px;
     padding: 8px;
     background: var(--paper);
   }
@@ -555,7 +531,7 @@ onUnmounted(() => clearInterval(timer))
     max-height: 280px;
     background: var(--rail);
     padding: 10px;
-    border-radius: 8px;
+    border-radius: 6px;
   }
   span,
   summary {

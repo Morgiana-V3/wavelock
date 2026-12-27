@@ -1,6 +1,7 @@
 /** QuickJS 只接收当前阶段的 JSON 副本，不能调用桌面或 Node。 */
 import variant from '@jitl/quickjs-singlefile-cjs-release-sync'
 import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline } from 'quickjs-emscripten-core'
+import { limit } from '@/config/limit'
 import { compile } from './compile'
 import { resolve } from './match'
 import { originalRequest } from './plugin'
@@ -13,7 +14,7 @@ const evaluate = async (code: string, maxLength = 65536) => {
   const vm = await runtime
   const output: unknown = vm.evalCode(code, {
     memoryLimitBytes: 8 * 1024 * 1024,
-    shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + 40)
+    shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + limit.ruleMs)
   })
   if (typeof output !== 'string' || output.length > maxLength) throw new Error('脚本结果无效')
   return output

@@ -225,7 +225,14 @@ it('本地页面仅允许同源日志和元素回传，规则切换后回传地�
   const path = html.match(/data-endpoint="([^"]+)"/)?.[1]
   expect(path).toBeTruthy()
   if (!path) return
+  // 图标请求拿到首页时不能算作一个页面
+  expect((await send('/page', '', { accept: 'image/*,*/*;q=0.8' })).text).not.toContain('data-endpoint')
+  expect(engine.pages.inspect()).toHaveLength(1)
+  // 注入内容不换行，页面报错的行号才与源文件一致
+  expect(html).not.toContain('\n')
   const report = JSON.stringify({
+    path: '/page',
+    frame: false,
     entries: [{ level: 'warn', text: 'ready' }],
     nodes: [{ tag: 'body', box: '10x20', css: 'block', depth: 1 }]
   })
@@ -234,6 +241,7 @@ it('本地页面仅允许同源日志和元素回传，规则切换后回传地�
   expect((await send(path, report, headers)).status).toBe(200)
   const [page] = engine.pages.inspect()
   expect(page.entries[0].text).toBe('ready')
+  expect([page.path, page.frame]).toEqual(['/page', false])
   expect(page.nodes[0].tag).toBe('body')
   engine.pages.inspect(page.id, 0)
   expect(JSON.parse((await send(path, report, headers)).text)).toEqual({ highlight: 0 })

@@ -180,7 +180,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
   }: Extract<HttpsCommand, { kind: 'installCertificate' | 'removeTrust' }>) => {
     const trusted = kind === 'installCertificate'
     const { root, summary } = ensureCertificate(fingerprint)
-    if (active) throw problem('HTTPS_RUNNING', '请先关闭「允许 HTTPS」再管理信任。')
+    if (active) throw problem('HTTPS_RUNNING', '请先关闭「允许 HTTPS」，再管理证书信任。')
     if (trusted && Date.now() >= summary.expiresAt) throw problem('CERT_EXPIRED', '证书已过期，请重新生成。')
     const previous = await check()
     if (previous === trusted) {
@@ -214,7 +214,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     const left = deadline - Date.now()
     if (left <= 0) {
       disable()
-      warning = '调试证书已过期，已停止 HTTPS 调试。'
+      warning = '根证书已过期，「允许 HTTPS」已关闭。'
       onChange()
       return
     }
@@ -276,10 +276,10 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
       throw problem('BAD_PROJECT', '本地项目需要使用回环地址并选中对应证书。')
     const additions = sites.filter((site) => !summary.sites.includes(site))
     if (saved.version === 1 && additions.length)
-      throw problem('LEGACY_ROOT', '添加站点前请先更换旧版调试根证书。')
+      throw problem('LEGACY_ROOT', '添加站点前，请先更换旧版根证书。')
     if (Date.now() >= summary.expiresAt) throw problem('CERT_EXPIRED', '证书已过期，请先移除旧证书。')
     if (!clientTrust && !(await check()))
-      throw problem('NOT_TRUSTED', '未检测到当前用户信任。请先安装证书，或确认调试客户端已单独信任。')
+      throw problem('NOT_TRUSTED', '未检测到当前用户信任。请先安装证书，或确认要调试的软件已单独信任它。')
     controller.signal.throwIfAborted()
     // 来源只来自本机工作台的明确选择。代理收到的 CONNECT 请求不能自动扩大范围。
     const next = saved.version === 2 && additions.length ? addSites(saved, vault, additions) : saved
@@ -339,7 +339,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
         await file.writeJson(path, next)
       } catch (error) {
         console.warn('无法保存最近调试的站点', getErrorCode(error))
-        notify('已连接。站点记录暂时只在本次运行中保留。')
+        notify('HTTPS 已开启，但站点没能保存，下次启动需要重新选择。')
       }
     }
   }

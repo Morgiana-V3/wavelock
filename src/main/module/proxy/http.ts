@@ -31,14 +31,16 @@ const reply = (
 
 const localPage = (context: Context, request: IncomingMessage, response: ServerResponse) => {
   request.resume()
-  if (
-    request.headers.host === '127.0.0.1:' + context.port &&
-    request.method === 'GET' &&
-    !request.headers.origin
-  ) {
+  const host = request.headers.host ?? ''
+  const isOwnHost = host === '127.0.0.1:' + context.port
+  const isLoopbackHost = /^127\.0\.0\.1:\d{1,5}$/.test(host)
+  if (isLoopbackHost && request.method === 'GET' && !request.headers.origin) {
     const path = request.url ?? ''
+    if (!isOwnHost) return reply(response, 400, 'WAVELOCK · 请在应用的代理设置中填入这个地址。')
     const systemPac = context.getSystemPac?.(path)
     if (systemPac) return reply(response, 200, systemPac, 'application/x-ns-proxy-autoconfig')
+    const browserPac = context.getBrowserPac?.(path)
+    if (browserPac) return reply(response, 200, browserPac, 'application/x-ns-proxy-autoconfig')
     if (!/^\/(?:proxy|https)\.pac(?:\?v=\d{1,20})?$/.test(path))
       return reply(response, 400, 'WAVELOCK · 请在应用的代理设置中填入这个地址。')
     return reply(
@@ -133,7 +135,7 @@ const forwardHttp = async (
     request.resume()
     const original = JSON.stringify(
       {
-        message: 'HTTPS 调试已连接',
+        message: 'HTTPS 已连接',
         service: 'WAVELOCK',
         path: siteUrl.pathname,
         time: new Date().toISOString()
@@ -163,7 +165,7 @@ const forwardHttp = async (
     (isLoop(target, plan, port) ||
       (context.project && isLoop(target, plan, Number(context.project.site.port))))
   )
-    return fail(508, '目标指向了 WAVELOCK 自己，请更换目标端口。')
+    return fail(508, '目标地址是 WAVELOCK 自己的端口，请换一个目标端口。')
   if (edit) {
     headers['accept-encoding'] = 'identity'
     delete headers['if-modified-since']

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createMocks, toPattern, toRegex } from '@/main/module/managed/mock'
 import { parseKey } from '@/main/module/managed/keys'
 import { formatTree, type AxNode } from '@/main/module/managed/snapshot'
+import { fromElectronCookies, toCdpCookieParams, toElectronCookieDetails } from '@/main/module/managed/sync'
 
 const paused = (url: string, method = 'GET', headers: Record<string, string> = {}) => ({
   requestId: 'r1',
@@ -114,5 +115,73 @@ describe('托管浏览器页面操作', () => {
     expect(full.text.match(/开始填写/g)).toHaveLength(1)
     const compact = formatTree(nodes, { maxNodes: 1, interactiveOnly: true })
     expect(compact).toMatchObject({ nodes: 1, truncated: true })
+  })
+})
+
+describe('内置与外置浏览器 Cookie 同步转换', () => {
+  it('在 Electron Cookie 与 CDP Cookie 格式间完整保留 HttpOnly、Secure、SameSite 与域名属性', () => {
+    const converted = fromElectronCookies([
+      {
+        name: 'sid',
+        value: 'secret-123',
+        domain: '.example.test',
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'no_restriction',
+        expirationDate: 1900000000
+      },
+      {
+        name: 'host_only',
+        value: 'v1',
+        domain: 'app.example.test',
+        path: '/admin',
+        secure: false,
+        httpOnly: false,
+        sameSite: 'lax'
+      }
+    ])
+    expect(converted).toEqual([
+      {
+        name: 'sid',
+        value: 'secret-123',
+        domain: '.example.test',
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        sameSite: 'None',
+        expires: 1900000000
+      },
+      {
+        name: 'host_only',
+        value: 'v1',
+        domain: 'app.example.test',
+        path: '/admin',
+        secure: false,
+        httpOnly: false,
+        sameSite: 'Lax',
+        expires: undefined
+      }
+    ])
+
+    const cdpParams = toCdpCookieParams(converted)
+    expect(cdpParams[0]).toMatchObject({
+      name: 'sid',
+      domain: '.example.test',
+      url: 'https://example.test/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'None',
+      expires: 1900000000
+    })
+
+    const electronBack = toElectronCookieDetails(converted[1])
+    expect(electronBack).toMatchObject({
+      url: 'http://app.example.test/admin',
+      name: 'host_only',
+      domain: undefined,
+      sameSite: 'lax',
+      expirationDate: undefined
+    })
   })
 })

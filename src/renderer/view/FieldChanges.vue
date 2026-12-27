@@ -2,7 +2,7 @@
   <Dialog
     title="本次字段修改"
     is-wide
-    hint="关闭 HTTPS 或切换环境后，所有临时字段修改都会恢复。"
+    hint="关闭「允许 HTTPS」或切换环境后，这些修改都会恢复。"
     @close="emit('close')"
   >
     <div class="view--field-changes">

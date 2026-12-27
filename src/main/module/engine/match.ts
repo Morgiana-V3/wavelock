@@ -12,7 +12,13 @@ type Query = Inspection & {
   body?: string
   response?: RequestInfo['response']
 }
-type Action = Operation & { hit: NativeHit; props: Set<string>; rest: string }
+type Action = Operation & {
+  hit: NativeHit
+  props: Set<string>
+  rest: string
+  /** 换成任意网站也会命中，例如 * 开头的规则 */
+  isWide?: () => boolean
+}
 const multiple = new Set([
   '%',
   'tlsOptions',
@@ -86,6 +92,12 @@ const chooseActions = (candidates: Action[]) => {
   })
 }
 
+/** 用一个不存在的网站再匹配一次，判断规则是否针对当前网站。 */
+const probeOf = (request: RequestInfo): RequestInfo => {
+  const url = new URL(request.url.protocol + '//wavelock-probe.invalid/wavelock-probe')
+  return { ...request, url, headers: { ...request.headers, host: url.host } }
+}
+
 type Collected = { actions: Action[]; excluded: boolean; needsBody: boolean; needsResponse: boolean }
 const collect = (lines: Line[], request: RequestInfo): Collected => {
   const actions: Action[] = []
@@ -95,10 +107,12 @@ const collect = (lines: Line[], request: RequestInfo): Collected => {
   for (const { row, patterns, include, exclude, operations, props } of lines) {
     let match: Match | undefined
     let pattern = ''
+    let matched: (typeof patterns)[number] | undefined
     for (const item of patterns) {
       match = item.match(request)
       if (!match) continue
       pattern = item.raw
+      matched = item
       break
     }
     if (!match) continue
@@ -116,6 +130,10 @@ const collect = (lines: Line[], request: RequestInfo): Collected => {
       excluded = true
       continue
     }
+    const isWide = () => {
+      const probe = probeOf(request)
+      return !!matched?.match(probe) && (!include.length || include.some((check) => check(probe)))
+    }
     for (const original of operations) {
       if (original.group) {
         const nested = collect(original.group, request)
@@ -127,13 +145,19 @@ const collect = (lines: Line[], request: RequestInfo): Collected => {
             ...original,
             props,
             rest: match.rest,
+            isWide,
             hit: { name: original.name, pattern, raw: row.raw, matcher: original.raw }
           })
           continue
         }
         needsResponse ||= nested.needsResponse
         excluded ||= nested.excluded
-        for (const action of nested.actions) actions.push({ ...action, hit: { ...action.hit, raw: row.raw } })
+        for (const action of nested.actions)
+          actions.push({
+            ...action,
+            hit: { ...action.hit, raw: row.raw },
+            isWide: () => isWide() && action.isWide?.() !== false
+          })
         continue
       }
       const op =
@@ -159,7 +183,7 @@ const collect = (lines: Line[], request: RequestInfo): Collected => {
         hit.url = destination(op, request.url, match)
         if (!hit.url) continue
       }
-      actions.push({ ...op, hit, props, rest: match.rest })
+      actions.push({ ...op, hit, props, rest: match.rest, isWide })
     }
   }
   return { actions: chooseActions(actions), excluded, needsBody, needsResponse }

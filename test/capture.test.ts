@@ -7,7 +7,7 @@ import { limit } from '@/config/limit'
 
 const input = {
   url: new URL('http://localhost:3000/orders?key=private&status=2&status=3#frag'),
-  source: 'desktop',
+  source: 'managed',
   method: 'POST',
   type: 'Fetch',
   headers: {
@@ -81,7 +81,7 @@ describe('捕获范围', () => {
     const capture = createCapture(vi.fn())
     const oldest = capture.start(input)
     for (let index = 0; index < limit.requests; index++) {
-      const id = capture.start({ ...input, source: index === 0 ? 'phone' : 'desktop' })
+      const id = capture.start({ ...input, source: index === 0 ? 'phone' : 'managed' })
       capture.finish(id, { status: 503 })
     }
     const rows = capture.getRequests()

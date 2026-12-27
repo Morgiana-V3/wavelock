@@ -25,7 +25,7 @@ const useAgent = (current: () => View, navigate: (input: Navigation) => Promise<
     }
   }
   const open = () => {
-    if (!info.value) return toast('请重启开发版以加载 Agent 接入。')
+    if (!info.value) return toast('请重启 WAVELOCK 后再打开 Agent 接入。')
     isOpen.value = true
   }
   const answer = async (task: AgentTask, result: AgentAnswer['result']) => {
@@ -40,11 +40,7 @@ const useAgent = (current: () => View, navigate: (input: Navigation) => Promise<
   const handle = async (task: AgentTask) => {
     if (task.action === 'inspect') return answer(task, 'ok')
     if (current().hasDraft) return answer(task, 'dirty')
-    const busy = document.querySelector(
-      task.allowMobile
-        ? 'dialog[open]:not(.view--agent-dialog):not(:has(.view--mobile-connect))'
-        : 'dialog[open]:not(.view--agent-dialog)'
-    )
+    const busy = document.querySelector('dialog[open]:not(.view--agent-dialog)')
     if (menu.value || busy || !workbench.state.value || workbench.isBusy.value || changing.value)
       return answer(task, 'busy')
     if (task.action === 'confirm') {
@@ -64,15 +60,9 @@ const useAgent = (current: () => View, navigate: (input: Navigation) => Promise<
     if (!window.wavelock.onMcp) return
     unsubscribe = window.wavelock.onMcp((event) => {
       if (event.type === 'applied') {
-        if (event.action === 'browser_open' || event.action === 'mobile_start') {
-          isOpen.value = false
-          workbench.tab.value = 'network'
-          if (event.action === 'mobile_start') void navigate({ panel: 'mobile' })
-        } else if (event.action !== 'mobile_stop') {
-          if (event.action === 'proxy_start') workbench.portError.value = ''
-          if (event.action === 'https_set' || event.action === 'certificate') workbench.httpsError.value = ''
-          syncAccess()
-        }
+        if (event.action === 'proxy_start') workbench.portError.value = ''
+        if (event.action === 'https_set' || event.action === 'certificate') workbench.httpsError.value = ''
+        syncAccess()
       }
       if (event.type === 'state') info.value = event.state
       if (event.type === 'cancel' && prompt.value?.id === event.id) prompt.value = undefined

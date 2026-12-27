@@ -40,9 +40,9 @@ const createWindowsCertificate = (exportFile: ExportFile): CertificatePlatform =
         if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
       }
       if (!(await readFile(path)).equals(root.raw))
-        throw problem('CERT_CHANGED', '公有证书文件与当前指纹不一致，请重新导出。')
+        throw problem('CERT_CHANGED', '公开证书文件与当前指纹不一致，请重新导出。')
       if (await shell.openPath(path))
-        throw problem('CERT_VIEWER', '无法打开 Windows 证书查看器，请导出公有证书手动安装。')
+        throw problem('CERT_VIEWER', '无法打开 Windows 证书查看器，请导出公开证书后手动安装。')
     },
     exportRoot: (root, destination) => exportFile(destination, root.raw),
     showManager: async () => {

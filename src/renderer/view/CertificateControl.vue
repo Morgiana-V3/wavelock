@@ -38,7 +38,7 @@
         @click="clientTrust ? useClient() : install()"
       >
         <ShieldCheck :size="16" />
-        {{ stage || (clientTrust ? '开启 HTTPS 调试' : '安装并继续') }}
+        {{ stage || (clientTrust ? '开启 HTTPS' : '安装并继续') }}
       </button>
       <button
         v-else-if="!state.https.isEnabled && !isExpired && !certificate.isLegacy && certificate.isTrusted"
@@ -47,7 +47,7 @@
         @click="applyScope"
       >
         <ShieldCheck :size="16" />
-        {{ stage || '开启 HTTPS 调试' }}
+        {{ stage || '开启 HTTPS' }}
       </button>
       <button
         class="text-btn"
@@ -63,7 +63,7 @@
       class="separate"
       :open="clientTrust"
     >
-      <summary class="form--summary">独立的证书库</summary>
+      <summary class="form--summary">使用独立证书库的软件</summary>
       <label class="choice">
         <input
           v-model="clientTrust"
@@ -71,7 +71,7 @@
           type="checkbox"
           :disabled="isBusy"
         />
-        已在调试客户端单独信任这张证书
+        我已在该软件里单独信任这张证书
       </label>
     </details>
     <div class="manage">
@@ -98,7 +98,7 @@
           @click="exportKind = 'certificate'"
         >
           <Download :size="15" />
-          导出公有证书
+          导出公开证书
         </button>
         <Tooltip
           label="手动安装说明"
@@ -118,7 +118,7 @@
           :disabled="isBusy"
           @click="confirm = 'delete'"
         >
-          删除本机证书材料
+          删除本机证书
         </button>
       </div>
       <button
@@ -139,7 +139,7 @@
       @confirm="removeTrust"
     >
       将从当前 Windows 用户的受信任根证书库中移除
-      {{ certificate.name }}。本地密钥与其他客户端的证书库保持不变。
+      {{ certificate.name }}。本机密钥和其他软件里的证书不受影响。
     </ConfirmDialog>
     <ConfirmDialog
       v-if="confirm === 'replace'"
@@ -150,18 +150,18 @@
       @confirm="replaceRoot"
     >
       将替换旧证书和密钥。{{
-        isExpired ? '过期的站点记录会一并清除。' : '最近调试的站点会保留。'
-      }}请先从独立调试客户端移除旧信任。新根证书只需安装一次。
+        isExpired ? '过期的站点记录会一并清除。' : '最近使用的站点会保留。'
+      }}如果有软件单独信任过旧证书，请先在那里移除。新根证书只需安装一次。
     </ConfirmDialog>
     <ConfirmDialog
       v-if="confirm === 'delete'"
-      title="删除本机证书材料？"
+      title="删除本机证书？"
       action="确认删除"
       :is-busy="isBusy"
       @close="confirm = null"
       @confirm="remove"
     >
-      将删除 {{ certificate.name }}、本地加密密钥和站点记录。请先从独立调试客户端移除信任。
+      将删除 {{ certificate.name }}、本地加密密钥和站点记录。如果有软件单独信任过它，请先在那里移除。
     </ConfirmDialog>
   </section>
 </template>
@@ -204,7 +204,7 @@ const notice = computed(() => {
   }
   if (state.value?.https.isEnabled) return '如需移除信任或删除证书，请先关闭侧栏的「允许 HTTPS」。'
   if (!certificate.isTrusted && !clientTrust.value)
-    return '安装后，使用当前 Windows 用户证书库的应用也可能信任这张根证书。如有系统提示，请核对上方名称。'
+    return '安装后，使用 Windows 证书库的其他软件也会信任这张根证书。系统弹出提示时，请核对上方名称。'
   return ''
 })
 const removeTrust = async () => {
@@ -254,7 +254,7 @@ const remove = async () => {
   .notice {
     padding: 12px 14px;
     margin: 16px 0 0;
-    border-radius: 9px;
+    border-radius: 6px;
     background: var(--soft);
     font: 13px/1.7 var(--body);
     overflow-wrap: anywhere;

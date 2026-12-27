@@ -1,10 +1,10 @@
 <template>
   <section class="view--certificate-setup">
     <template v-if="state?.https.isDamaged">
-      <h2 class="section-title">恢复 HTTPS 调试</h2>
+      <h2 class="section-title">恢复 HTTPS</h2>
       <p class="note">
-        请先尝试在生成证书的原 Windows
-        用户下打开。若要重新开始，请先从用户证书管理器和调试客户端移除自己之前安装的 WAVELOCK 调试证书。
+        请先用当初生成证书的 Windows 用户打开试试。如果要重新开始，请先在用户证书管理器里移除之前安装的
+        WAVELOCK 证书。
       </p>
       <div class="info">
         <label class="confirmation">
@@ -34,9 +34,9 @@
       </div>
     </template>
     <template v-else>
-      <p class="heading">当前 Windows 用户安装一次，所有调试项目共用。</p>
-      <p class="note">使用该证书库的其他应用也可能信任这张根证书。</p>
-      <p class="note">如有系统提示，请核对证书名称以 WAVELOCK Dev 开头。</p>
+      <p class="heading">只需安装一次，所有项目共用。</p>
+      <p class="note">证书只安装给当前 Windows 用户，其他使用 Windows 证书库的软件也会信任它。</p>
+      <p class="note">系统弹出提示时，请核对证书名称以 WAVELOCK Dev 开头。</p>
       <div class="buttons">
         <button
           class="text-btn"
@@ -95,7 +95,7 @@ const canArchive = ref(false)
   .info {
     padding: 14px 16px;
     margin: 18px 0;
-    border-radius: 11px;
+    border-radius: 8px;
     background: var(--soft);
     .confirmation {
       display: flex;

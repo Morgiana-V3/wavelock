@@ -22,7 +22,7 @@ const createCdp = (input: Writable, output: Readable, timeoutMs = 30_000) => {
     closed = true
     for (const waiter of waiting.values()) {
       clearTimeout(waiter.timer)
-      waiter.reject(problem('BROWSER_CLOSED', '托管浏览器已关闭。'))
+      waiter.reject(problem('BROWSER_CLOSED', '调试浏览器已关闭。'))
     }
     waiting.clear()
     for (const handle of closers) handle()
@@ -61,7 +61,7 @@ const createCdp = (input: Writable, output: Readable, timeoutMs = 30_000) => {
         try {
           listener(message.method, message.params ?? {}, message.sessionId)
         } catch (error) {
-          console.warn('托管浏览器事件处理失败', error instanceof Error ? error.name : 'UNKNOWN')
+          console.warn('调试浏览器事件处理失败', error instanceof Error ? error.name : 'UNKNOWN')
         }
       }
   }
@@ -87,7 +87,7 @@ const createCdp = (input: Writable, output: Readable, timeoutMs = 30_000) => {
     timeout = timeoutMs
   ) =>
     new Promise<T>((resolve, reject) => {
-      if (closed) return reject(problem('BROWSER_CLOSED', '托管浏览器已关闭。'))
+      if (closed) return reject(problem('BROWSER_CLOSED', '调试浏览器已关闭。'))
       const id = ++sequence
       const timer = setTimeout(() => {
         waiting.delete(id)

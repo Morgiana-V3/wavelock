@@ -135,8 +135,37 @@ try {
   await right(page.locator('.profile-select'))
   assert.equal(await item('删除环境…').isDisabled(), true)
   await esc()
-  await right(page.locator('.address-btn'))
-  await copyCheck('复制 PAC 地址', 'http://127.0.0.1:' + state.proxy.port + '/proxy.pac')
+  // 单条规则只在规则页开关，侧栏不重复列出。
+  const ruleSwitch = rows.first().getByRole('switch')
+  const enabled = await ruleSwitch.getAttribute('aria-checked')
+  await ruleSwitch.click()
+  await rows
+    .first()
+    .getByRole('switch', { checked: enabled !== 'true' })
+    .waitFor()
+  await page.waitForFunction(async (text) => (await window.wavelock.snapshot()).data.ruleText !== text, rules)
+  await ruleSwitch.click()
+  await saved(rules)
+  assert.equal(
+    await page
+      .locator('.view--side-bar')
+      .getByRole('switch', { name: /^启用 / })
+      .count(),
+    0
+  )
+  const press = (name) => page.getByRole('button', { name, exact: true }).click()
+  await press('代理设置')
+  await press('复制自动配置地址')
+  const pac = 'http://127.0.0.1:' + state.proxy.port + '/proxy.pac'
+  await page.waitForFunction((value) => window.menuCopied === value, pac)
+  const field = page.getByLabel('代理端口')
+  await press('随机换一个端口')
+  const chosen = Number(await field.inputValue())
+  assert.notEqual(chosen, state.proxy.port)
+  await press('保存端口')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal((await snapshot()).proxy.port, chosen)
+  assert.equal((await snapshot()).proxy.isRunning, false)
   await right(rows.first().locator('.option-btn').first())
   await copyCheck('复制过滤条件', 'excludeFilter://*/shared/*')
   await right(rows.first().locator('.condition'))

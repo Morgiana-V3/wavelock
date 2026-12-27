@@ -1,6 +1,6 @@
 /** 本机显式代理。只监听回环接口，不安装证书，也不接管系统网络。 */
 import { openLan } from '../mobile/proxy'
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage } from 'node:http'
 import type { SiteIdentity, ConnectionEvents } from '@/main/module/certificate'
 import { createEngine, type RuleEngine } from '@/main/module/engine'
 import { formatRuleText } from '@/module/rule/document'
@@ -10,7 +10,7 @@ import { createResponseEdits } from './fields'
 import { localSite } from '@/module/https'
 import { createInspection, openProject } from './https'
 import type { Duplex } from 'node:stream'
-import type { Socket } from 'node:net'
+import { createServer as createEntry, type Server, type Socket } from 'node:net'
 import { limit } from '@/config/limit'
 import { problem, getErrorCode } from '@/main/lib/result'
 import type { Context } from './context'
@@ -41,11 +41,14 @@ const openProxy = async (
   let local: Awaited<ReturnType<typeof openProject>> | undefined
   let isClosed = false
   let sites: string[] = []
+  let phoneEntry: Server | undefined
+  let phonePort: number | undefined
   const edits = createResponseEdits(options.capture, () => sites)
   const context = {
     ...options,
     engine,
     syncRules,
+    isPhone: (request: IncomingMessage) => phonePort !== undefined && request.socket.localPort === phonePort,
     getHttpsSites: () => sites.filter((site) => site !== local?.preview.origin),
     findEdit: edits.find
   }
@@ -125,7 +128,7 @@ const openProxy = async (
   const startLan = async (address: string | undefined, root: () => Buffer) => {
     stopLan()
     if (!address) return
-    if (!eventsNow || !identitiesNow.length) throw problem('NO_HTTPS', '请先在 HTTPS 范围中选择调试域名。')
+    if (!eventsNow || !identitiesNow.length) throw problem('NO_HTTPS', '请先在「HTTPS 范围」里选择站点。')
     const phone = createInspection({ ...context, phone: true }, identitiesNow, eventsNow)
     lanInspection = phone
     try {
@@ -198,9 +201,32 @@ const openProxy = async (
       throw error
     }
   }
+  /** USB 手机经 adb 接入后与本机程序的来源地址相同，用单独的端口区分，处理方式不变。 */
+  const openPhone = () =>
+    new Promise<number>((resolve, reject) => {
+      if (phonePort) return resolve(phonePort)
+      const entry = createEntry((socket) => server.emit('connection', socket))
+      entry.maxConnections = limit.proxyConnections
+      entry.once('error', () => reject(problem('LISTEN_FAILED', '无法为手机打开本机代理入口。')))
+      entry.listen(0, '127.0.0.1', () => {
+        const target = entry.address()
+        if (isClosed || !target || typeof target === 'string') {
+          entry.close()
+          return reject(problem('PROXY_CLOSED', '代理已停止。'))
+        }
+        // 同时打开两次时只保留先完成的入口。
+        if (phonePort) entry.close()
+        else {
+          phoneEntry = entry
+          phonePort = target.port
+        }
+        resolve(phonePort)
+      })
+    })
   const close = () => {
     if (isClosed) return
     isClosed = true
+    phoneEntry?.close()
     // 先停监听及扩展同步，避免撤销 HTTPS 时再次通知浏览器下载即将失效的 PAC。
     server.close()
     sync.close()
@@ -218,6 +244,7 @@ const openProxy = async (
     close,
     startHttps,
     startLan,
+    openPhone,
     lanState: () => lan?.snapshot() ?? null,
     edits,
     getExtension: sync.getExtension,

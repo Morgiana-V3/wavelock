@@ -14,7 +14,7 @@
         </label>
         <Tooltip
           label="跟随规则说明"
-          text="启用、停用或切换规则时同步 HTTPS 范围。仅使用明确的来源域名，排除通配符、HTTP 专用规则和忽略规则。"
+          text="启用、停用规则或切换环境时，自动更新要解密的站点。只包含写明域名的规则，不含通配符、仅限 HTTP 的规则和「忽略请求」。"
         />
         <span class="count">{{ parsed.sites.length }} / {{ httpsLimit.sites }} 个站点</span>
       </div>
@@ -81,11 +81,11 @@
       <h2 class="section-title">
         {{ followRules ? '额外站点或本地项目' : '站点或本地项目' }}
         <Tooltip
-          label="调试站点说明"
+          label="HTTPS 站点说明"
           :text="
             '每行一个地址，最多 ' +
             httpsLimit.sites +
-            ' 个。只处理所选域名和端口下的 HTTPS 请求。请仅调试你有权访问和修改的流量。'
+            ' 个。只解密这些域名和端口的 HTTPS 请求。请只填写你有权调试的站点。'
           "
         />
       </h2>
@@ -101,7 +101,7 @@
     <textarea
       v-model="scopeDraft"
       class="sites"
-      aria-label="HTTPS 调试站点"
+      aria-label="HTTPS 站点"
       :aria-invalid="Boolean(parsed.error)"
       :placeholder="placeholder"
       :disabled="isBusy"
@@ -125,7 +125,7 @@
         class="suggestion rule-btn"
         :disabled="isBusy"
         aria-label="填入规则域名"
-        data-tip="从当前环境已启用的规则中填入具体域名，确认范围后生效"
+        data-tip="填入当前环境已启用规则里的域名，应用后生效"
         @click="add(ruleSites)"
       >
         <SlidersHorizontal :size="13" />
@@ -261,7 +261,7 @@ const add = (sites: string[]) => {
     gap: 3px;
     padding: 6px;
     margin-bottom: 14px;
-    border-radius: 9px;
+    border-radius: 6px;
     background: var(--rail);
   }
   .address-btn {
@@ -320,7 +320,7 @@ const add = (sites: string[]) => {
     max-width: 250px;
     min-height: 27px;
     padding: 3px 9px;
-    border-radius: 16px;
+    border-radius: 12px;
     font: 12px/19px var(--mono);
     .site-name {
       .ellipsis();

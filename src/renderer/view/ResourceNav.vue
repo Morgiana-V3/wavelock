@@ -1,67 +1,35 @@
 <template>
   <nav
     class="view--resource-nav"
-    :class="{ 'is-compact': isCompact }"
     aria-label="资源类型"
   >
-    <h2
-      v-if="!isCompact"
-      class="title"
-    >
-      资源类型
-    </h2>
     <button
       v-for="item in filters"
       :key="item"
       class="filter-btn"
-      :class="{ 'is-active': selected === item }"
+      :class="{ 'is-active': selected === item, 'is-zero': item !== 'all' && !(counts[item] ?? 0) }"
       :aria-pressed="selected === item"
       :aria-label="item === 'all' ? '全部' : labels[item]"
       @click="selected = item"
     >
-      <component
-        :is="icons[item]"
-        v-if="!isCompact"
-        :size="15"
-      />
-      {{ item === 'all' ? '全部' : labels[item] }}
+      <span>{{ item === 'all' ? '全部' : labels[item] }}</span>
       <span
-        v-if="!isCompact"
+        v-if="(counts[item] ?? 0) > 0"
         class="count"
       >
-        {{ counts[item] ?? 0 }}
+        {{ counts[item] }}
       </span>
     </button>
   </nav>
 </template>
 <script lang="ts" setup>
-/** 展开侧栏时显示请求分类和数量，收起后改为搜索框下的一行筛选按钮。 */
+/** 固定在搜索栏下方的内联资源类型筛选条，始终处于视线焦点内。 */
 import { computed } from 'vue'
-import {
-  Braces,
-  FileCode2,
-  FileText,
-  Image,
-  Layers3,
-  MoreHorizontal,
-  Paintbrush,
-  ArrowLeftRight
-} from 'lucide-vue-next'
 import { filters, labels, type Filter } from '@/renderer/tool/traffic'
 import { workbench } from '@/renderer/store/workbench'
 
-defineProps<{ isCompact: boolean }>()
+defineProps<{ isCompact?: boolean }>()
 const selected = defineModel<Filter>({ required: true })
-const icons = {
-  all: Layers3,
-  api: Braces,
-  document: FileText,
-  script: FileCode2,
-  style: Paintbrush,
-  image: Image,
-  ws: ArrowLeftRight,
-  other: MoreHorizontal
-}
 const counts = computed(() => {
   const rows = workbench.requests.value
   const result: Partial<Record<Filter, number>> = { all: rows.length }
@@ -74,57 +42,45 @@ const counts = computed(() => {
 <style lang="less" scoped>
 .view--resource-nav {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  flex-wrap: nowrap;
   gap: 2px;
-  margin-top: 24px;
+  padding: 0 9px 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  user-select: none;
 
-  .title {
-    padding: 4px 11px 7px;
-    font: 500 12px/1.5 var(--body);
-    color: var(--muted);
+  &::-webkit-scrollbar {
+    display: none;
   }
 
   .filter-btn {
     .action();
-    justify-content: flex-start;
-    gap: 11px;
-    padding-inline: 11px;
-    font-weight: 400;
-    color: var(--text);
+    flex-shrink: 0;
+    gap: 5px;
+    min-height: 26px;
+    padding: 2px 8px;
+    font: 400 12px/18px var(--body);
+    color: var(--muted);
+
+    &.is-zero:not(.is-active) {
+      color: var(--subtle);
+    }
 
     &.is-active {
       background: var(--selected);
-      font-weight: 500;
+      font-weight: 600;
       color: var(--ink);
     }
 
     .count {
-      margin-left: auto;
+      font-weight: 400;
       font-variant-numeric: tabular-nums;
-      font-size: 12px;
-      color: var(--muted);
+      color: var(--subtle);
     }
-  }
 
-  &.is-compact {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 2px;
-    padding: 0 11px 10px;
-    margin: 0;
-
-    .filter-btn {
-      justify-content: center;
-      min-height: 26px;
-      padding: 3px 9px;
-      border-radius: 7px;
-      font-size: 12px;
+    &.is-active .count {
       color: var(--muted);
-
-      &.is-active {
-        background: var(--hover);
-        color: var(--ink);
-      }
     }
   }
 }

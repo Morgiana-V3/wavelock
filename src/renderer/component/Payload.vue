@@ -65,8 +65,7 @@ const parts = computed(() => {
   border: var(--hairline);
   max-height: min(58vh, 650px);
   overflow: auto;
-  user-select: text;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--rail);
   font: 12px/1.65 var(--mono);
   color: var(--text);
@@ -84,15 +83,15 @@ const parts = computed(() => {
 
   .part {
     &.is-key {
-      color: #244c79;
+      color: var(--syn-key);
     }
 
     &.is-string {
-      color: #276452;
+      color: var(--syn-string);
     }
 
     &.is-value {
-      color: #8c4625;
+      color: var(--syn-value);
     }
   }
 }

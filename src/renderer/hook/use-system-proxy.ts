@@ -10,9 +10,9 @@ const system = computed(() => state.value?.proxy.system)
 const isSystem = computed(() => Boolean(system.value))
 const systemTip = computed(() => {
   if (!system.value)
-    return '系统代理 · 自动启动本机代理，仅接入规则域名。适用于跟随 Windows 代理的浏览器和游戏内网页。'
-  const text = system.value === 'manual' ? '其他域名沿用原手动代理和例外列表' : '其他域名直连'
-  return '已接入规则域名。' + text + '。关闭开关或退出时恢复原设置。'
+    return '系统代理 · 让浏览器和游戏内网页经过 WAVELOCK\n只接入规则里的域名和「HTTPS 范围」里的站点，其他网站不受影响'
+  const text = system.value === 'manual' ? '其他网站仍使用原来的代理' : '其他网站直接访问'
+  return '已接入规则里的域名和「HTTPS 范围」里的站点。\n' + text + '，关闭或退出时恢复原设置'
 })
 
 const toggleSystem = async () => {
@@ -26,7 +26,7 @@ const toggleSystem = async () => {
     return false
   }
   if (!state.value.https.isEnabled && rules.value.some((rule) => rule.isEnabled && needsWindow(rule))) {
-    toast('已按规则分流。要让 HTTPS 请求按路径生效，请打开「允许 HTTPS」。')
+    toast('系统代理已开启。有规则需要解密 HTTPS 才能完整生效，请打开「允许 HTTPS」。')
   }
   return true
 }

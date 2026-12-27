@@ -116,7 +116,6 @@ describe('详情预览', () => {
       expect(response?.requestBody).toBe('')
       expect(response?.responseBody).toBe(content)
       expect(prettyJson(content)).toContain('"tail": "最后一项"')
-      capture.clear(true)
       const pending = capture.loadDetail(id, 'response')
       capture.clear()
       expect(await pending).toBeUndefined()

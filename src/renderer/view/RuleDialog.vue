@@ -7,7 +7,7 @@
   >
     <template #tools>
       <button
-        v-if="!isExisting && !form.isDemo"
+        v-if="!isExisting"
         type="button"
         class="sample-btn"
         @click="fill"
@@ -44,13 +44,13 @@
       </nav>
       <div class="row">
         <label class="field">
-          {{ form.isDemo ? '本地示例路径' : '原地址' }}
+          原地址
           <input
             ref="sourceInput"
             :aria-invalid="Boolean(error && invalidField === 'source')"
             v-model="form.source"
             class="input"
-            :placeholder="form.isDemo ? '/api/program' : example.source"
+            :placeholder="example.source"
             required
             spellcheck="false"
             :maxlength="limit.urlChars"
@@ -117,7 +117,7 @@
           允许回退到 HTTP / WS
           <Tooltip
             label="本地协议说明"
-            text="连接本地 HTTPS 服务失败时，允许改用 HTTP 重试。"
+            text="本地服务不支持 HTTPS / WSS 时，改用 HTTP / WS 重试。"
           />
         </label>
         <p
@@ -230,7 +230,7 @@
             </select>
           </label>
           <label
-            v-if="!form.isDemo && !form.source.includes('*.')"
+            v-if="!form.source.includes('*.')"
             class="check-field"
           >
             <input
@@ -363,9 +363,7 @@ const emit = defineEmits<{ close: [] }>()
 const { state, tab, rules, run, isBusy } = workbench
 const { startProxy } = useHttps()
 const form = reactive(createForm(draft))
-const canStart = computed(
-  () => tab.value === 'rules' && !state.value?.proxy.isRunning && form.isEnabled && !form.isDemo
-)
+const canStart = computed(() => tab.value === 'rules' && !state.value?.proxy.isRunning && form.isEnabled)
 const savedActions = new Map<Action['kind'], Action>()
 const methods = ruleSchema.shape.method.options
 const sourceInput = ref<HTMLInputElement>()
@@ -448,7 +446,7 @@ const save = async (shouldStart = false) => {
     return
   }
   if (!form.isEnabled) toast('规则已保存，当前未启用。')
-  else if (canStart.value) toast('规则已保存。点击「启动代理」后处理接入的请求。')
+  else if (canStart.value) toast('规则已保存。打开侧栏的环境开关后生效。')
   else toast('规则已保存。')
 }
 onMounted(() => sourceInput.value?.focus())
@@ -459,8 +457,9 @@ onMounted(() => sourceInput.value?.focus())
     display: flex;
     gap: 2px;
     padding: 3px;
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--soft);
+    .segment-mark(6px);
     .kind-item {
       flex: 1;
       min-width: 0;
@@ -468,14 +467,13 @@ onMounted(() => sourceInput.value?.focus())
 
     .kind-btn {
       .action();
+      position: relative;
       flex: 1;
       min-height: 30px;
       padding-inline: 7px;
       color: var(--muted);
       &.is-active {
-        background: var(--paper);
-        box-shadow: var(--segment-shadow);
-        color: var(--ink);
+        .segment-active();
       }
     }
   }
@@ -547,7 +545,7 @@ onMounted(() => sourceInput.value?.focus())
   }
   .error-tip {
     padding: 8px 11px;
-    border-radius: 8px;
+    border-radius: 6px;
     background: var(--alert);
     color: var(--danger);
   }
@@ -590,7 +588,7 @@ onMounted(() => sourceInput.value?.focus())
   }
   .preview {
     padding: 13px 15px;
-    border-radius: 11px;
+    border-radius: 8px;
     background: var(--soft);
     .title,
     .result {

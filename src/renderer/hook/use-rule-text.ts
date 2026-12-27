@@ -1,5 +1,6 @@
-/** 串行保存当前环境的规则草稿。只用主进程确认过的规则更新列表。 */
+/** 手动保存当前环境的规则草稿（Ctrl+S 或点击保存）。只用主进程确认过的规则更新列表。 */
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { until } from '@/renderer/tool/until'
 import type { RuleLine } from '@/module/rule'
 import { limit } from '@/config/limit'
 import { workbench } from '@/renderer/store/workbench'
@@ -13,40 +14,29 @@ const useRuleText = () => {
   const failure = ref('')
   const isComposing = ref(false)
   const isSaving = ref(false)
+  /** 列表开关引起的保存还没完成。期间不算用户的草稿，可以继续点其他开关。 */
+  const isSwitching = ref(false)
   const isDirty = computed(() => text.value !== saved.value)
   const issue = computed(() =>
     text.value.length > limit.settingsBytes ? { line: 1, message: '规则原文超过 8 MB。' } : undefined
   )
   const isClearing = computed(() => Boolean(isDirty.value && saved.value.trim() && !text.value.trim()))
   const drafts = new Map<string, string>()
-  let timer: ReturnType<typeof setTimeout> | undefined
   let pending: Promise<boolean> | undefined
   let writing: string | undefined
 
-  const schedule = () => {
-    clearTimeout(timer)
-    if (
-      !isDirty.value ||
-      isComposing.value ||
-      issue.value ||
-      failure.value ||
-      isClearing.value ||
-      isBusy.value
-    )
-      return
-    timer = setTimeout(() => void save(), 350)
-  }
-
-  const save = async (confirmClear = false): Promise<boolean> => {
-    clearTimeout(timer)
+  const save = async (confirmClear = false, notify = false): Promise<boolean> => {
     if (pending) {
       const success = await pending
-      return success && (!isDirty.value || save(confirmClear))
+      return success && (!isDirty.value || save(confirmClear, notify))
     }
     const current = state.value
     if (!current || isComposing.value || issue.value || (isClearing.value && !confirmClear)) return false
     if (!isDirty.value) return true
-    if (isBusy.value) return false
+    if (isBusy.value) {
+      await until(() => !isBusy.value)
+      return save(confirmClear, notify)
+    }
     failure.value = ''
     isSaving.value = true
     writing = text.value
@@ -64,16 +54,16 @@ const useRuleText = () => {
     try {
       const ok = await pending
       if (!ok && !failure.value && text.value === writing && isDirty.value) failure.value = '未保存，请重试。'
+      if (ok && notify) toast('规则已保存')
       return ok
     } finally {
       pending = undefined
       writing = undefined
       isSaving.value = false
-      schedule()
     }
   }
 
-  /** 切换环境时保留未写完的草稿。晚到的保存结果不能覆盖后来输入的内容。 */
+  /** 切换环境时保留未保存的草稿，切回时自动恢复。 */
   watch(
     [() => state.value?.activeId, () => state.value?.ruleRevision],
     ([id], [oldId]) => {
@@ -92,35 +82,61 @@ const useRuleText = () => {
       if (hasSwitched) isComposing.value = false
       failure.value = ''
       entries.value = current.rules.map((rule, index) => ({ line: rule.row?.start ?? index + 1, rule }))
-      schedule()
     },
     { immediate: true, flush: 'sync' }
   )
 
-  watch([isBusy, isComposing], schedule)
-
+  const settle = async () => {
+    const ok = await save()
+    if (!ok || !isDirty.value) isSwitching.value = false
+    return ok
+  }
   const change = (value: string, immediate = false) => {
+    if (!immediate) isSwitching.value = false
+    else if (!isDirty.value) isSwitching.value = true
     text.value = value
     failure.value = ''
-    schedule()
-    if (immediate && !isBusy.value) void save()
+    if (immediate) void settle()
   }
 
   workbench.setRuleGuard(async (command) => {
     if (!isDirty.value && !pending) return true
-    if (command.kind === 'systemProxy' && !command.enabled) return true
-    if (command.kind === 'selectProfile' && (issue.value || isClearing.value || failure.value)) return true
-    if (await save()) return true
-    toast('请先修正规则文本或还原草稿。')
+    if (isSwitching.value && (await settle())) return true
+    if (
+      command.kind === 'selectProfile' ||
+      command.kind === 'createProfile' ||
+      command.kind === 'deleteProfile' ||
+      command.kind === 'startProxy' ||
+      command.kind === 'systemProxy'
+    ) {
+      return true
+    }
+    toast('当前规则有未保存的修改，请先按 Ctrl+S 保存或点击还原。')
     return false
   })
   onBeforeUnmount(() => {
-    clearTimeout(timer)
     workbench.setRuleGuard()
   })
 
-  const restore = () => change(saved.value)
-  return { text, entries, isDirty, isSaving, issue, failure, isClearing, isComposing, save, change, restore }
+  const restore = () => {
+    text.value = saved.value
+    failure.value = ''
+  }
+
+  return {
+    text,
+    entries,
+    isDirty,
+    isSaving,
+    isSwitching,
+    issue,
+    failure,
+    isClearing,
+    isComposing,
+    save,
+    change,
+    restore
+  }
 }
 
 export { useRuleText }

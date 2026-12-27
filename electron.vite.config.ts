@@ -5,11 +5,19 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'electron-vite'
 
 import { buildSystemProxy } from './script/build-system'
+import { pageClient } from './script/page-client'
 
 const alias = { '@': resolve('src') }
 
 const createConfig = (name: 'main' | 'preload') => ({
   resolve: { alias },
+  define:
+    name === 'main'
+      ? {
+          'process.env.WS_NO_BUFFER_UTIL': '"1"',
+          'process.env.WS_NO_UTF_8_VALIDATE': '"1"'
+        }
+      : undefined,
   build: {
     externalizeDeps: false,
     lib: {
@@ -31,6 +39,7 @@ export default defineConfig({
   main: {
     ...createConfig('main'),
     plugins: [
+      pageClient(),
       {
         name: 'wavelock-main-resources',
         writeBundle(options) {

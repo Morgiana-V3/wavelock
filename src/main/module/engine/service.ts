@@ -59,10 +59,13 @@ const createEngine = () => {
     apply: async (text: string) => {
       if (text === source) return
       current = snapshot(text)
-      pages.clear()
       draft = undefined
       source = text
       version++
+      // 改规则后仍然命中的网页继续记录，不用重新打开。
+      pages.keep((href) =>
+        resolve(current.lines, { url: href, method: 'GET', headers: { accept: 'text/html' } })
+      )
     },
     close: () => {
       pages.clear()

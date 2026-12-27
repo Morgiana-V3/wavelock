@@ -29,7 +29,7 @@ const replaceText = (
   if (regex) {
     return replaceExpression.runInNewContext(
       { text, source: regex[1], flags: regex[2], replacement: after, max },
-      { timeout: 100 }
+      { timeout: limit.ruleMs }
     ) as string
   }
   if (!all) {

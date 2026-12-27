@@ -105,8 +105,8 @@ const examples = [
     code: 'app.test/api resMerge://({"dev":true}) includeFilter://s:201'
   },
   {
-    title: '页面调试',
-    note: '刷新本地 HTML 页面，在网络工具查看控制台和元素',
+    title: '网页日志和元素检查',
+    note: '命中规则的网页会自动出现在「控制台」。关闭自动抓取后，用 log 指定网页。weinre 只用于本机网页，在「网络工具 → 元素检查」查看',
     code: 'app.test 127.0.0.1:8080 log://demo weinre://demo'
   },
   {
@@ -131,17 +131,17 @@ const examples = [
   },
   {
     title: '请求断点',
-    note: '在网络工具的断点页修改或放行',
+    note: '在「网络工具 → 断点」修改或放行',
     code: 'app.test/api enable://breakRequest'
   },
   {
     title: '模板响应',
-    note: '访问 /api?id=42 时，用 42 替换 {id}。xtpl 在文件缺失时回源',
+    note: '访问 /api?id=42 时，用 42 替换 {id}。xtpl 在文件不存在时请求原站',
     code: 'app.test/api tpl://({"id":"{id}"}) resType://json'
   },
   {
     title: '原始响应',
-    note: '在规则资源导入包含状态行、响应头、空行和正文的文件。xrawfile 在文件缺失时回源',
+    note: '在规则资源导入包含状态行、响应头、空行和正文的文件。xrawfile 在文件不存在时请求原站',
     code: 'app.test/api rawfile://{reply.http}'
   },
   {
@@ -171,7 +171,7 @@ const examples = [
   },
   {
     title: '暂停 WebSocket 接收',
-    note: '右键 101 请求打开消息帧，可继续转发或放行一条',
+    note: '右键状态为 101 的请求打开「消息帧」，可以继续转发或放行一条',
     code: 'wss://app.test enable://pauseReceive'
   },
   {
@@ -208,7 +208,7 @@ const examples = [
   .legend {
     margin: 10px 0 6px;
     padding: 9px 12px;
-    border-radius: 8px;
+    border-radius: 6px;
     background: var(--soft);
   }
   .example {
@@ -236,7 +236,6 @@ const examples = [
     margin-top: 3px;
     font: 12px/1.55 var(--mono);
     overflow-wrap: anywhere;
-    user-select: all;
   }
   .copy-btn {
     .icon-btn();
@@ -256,7 +255,7 @@ const examples = [
       margin-right: 6px;
       padding: 1px 6px;
       border: var(--border);
-      border-radius: 5px;
+      border-radius: 4px;
       background: var(--rail);
       color: var(--text);
       font: 11px/17px var(--mono);

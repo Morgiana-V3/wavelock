@@ -153,7 +153,7 @@ import FieldList from '@/renderer/component/FieldList.vue'
 import PagedPayload from '@/renderer/component/PagedPayload.vue'
 import Tooltip from '@/renderer/component/Tooltip.vue'
 import { jsonField } from '@/renderer/tool/json-field'
-import { openMenu, copyItem, selectedText } from '@/renderer/tool/menu'
+import { openMenu, copyItem } from '@/renderer/tool/menu'
 import { toast } from '@/renderer/component/Toast'
 import { copy } from '@/renderer/tool/copy'
 import { formatSize } from '@/renderer/tool/traffic'
@@ -276,14 +276,12 @@ const bodyMenu = (event: MouseEvent) => {
     )
   }
   if (!source.value) return
-  const selection = selectedText(event)
   const token = event.target instanceof HTMLElement ? event.target.dataset.jsonOffset : undefined
   const field = json.value && token !== undefined ? jsonField(displayed.value, Number(token)) : undefined
   openMenu(
     event,
     title,
     [
-      selection ? copyItem('复制选中内容', selection, 'Ctrl+C') : false,
       field?.name !== undefined ? copyItem('复制字段名', field.name) : false,
       field && { label: '复制字段值', icon: Copy, run: () => copy(field.read()) }
     ],
@@ -352,19 +350,19 @@ const bodyMenu = (event: MouseEvent) => {
     padding: 2px;
     gap: 2px;
     background: var(--soft);
-    border-radius: 7px;
+    border-radius: 6px;
+    .segment-mark(4px);
   }
   .option {
     .action();
+    position: relative;
     padding: 2px 8px;
     min-height: 22px;
     font: 12px/18px var(--body);
     color: var(--muted);
-    border-radius: 5px;
+    border-radius: 4px;
     &[aria-pressed='true'] {
-      background: white;
-      color: var(--ink);
-      box-shadow: var(--segment-shadow);
+      .segment-active();
     }
   }
   .copy-btn {
@@ -374,13 +372,13 @@ const bodyMenu = (event: MouseEvent) => {
   }
   .picture {
     border: var(--hairline);
-    border-radius: 10px;
+    border-radius: 8px;
     overflow: hidden;
   }
   .canvas {
     overflow: auto;
     max-height: min(48vh, 520px);
-    background: repeating-conic-gradient(#f1f1f1 0 25%, #fff 0 50%) 0 0/20px 20px;
+    background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 0/20px 20px;
     .image-btn {
       display: flex;
       align-items: center;

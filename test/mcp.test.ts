@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
 import { createEngine } from '@/main/module/engine'
+import { createPhoneAgent, type UsbInspector } from '@/main/module/mobile'
+import { createPhoneMocks } from '@/main/module/mobile/mock'
 import { projectRows } from '@/main/module/rule/projection'
 import { createAgent } from '@/main/module/mcp'
 import { prepareCommand } from '@/main/module/mcp/command'
@@ -16,26 +18,63 @@ import { pipeAddress, readFrame, sessionSchema } from '@/module/mcp/pipe'
 import type { Snapshot } from '@/module/workbench'
 import { clientConfig } from '@/renderer/tool/mcp'
 
+const createPhone = () =>
+  createPhoneAgent({
+    ports: {
+      share: vi.fn(async () => undefined),
+      release: vi.fn(async () => undefined),
+      size: 0
+    },
+    getStatus: async () => ({
+      adbAvailable: true,
+      adbPath: 'adb',
+      pcProxy: null,
+      devices: [{ serial: 'PHONE1', state: 'device', model: '测试机' }],
+      active: null
+    }),
+    inspector: {
+      mocks: createPhoneMocks(),
+      state: { mode: 'off', serial: null },
+      logs: [],
+      listTargets: async () => [
+        {
+          id: 'A',
+          socket: 'chrome_devtools_remote',
+          browser: 'Chrome',
+          title: '首页',
+          url: 'https://a.test/',
+          wsUrl: 'ws://x'
+        }
+      ]
+    } as unknown as UsbInspector,
+    directory: tmpdir()
+  })
+
 const fixture = () => {
   const engine = createEngine()
   const text =
     '## 保留备注\napp.test/ 127.0.0.1:8080 enable://proxyHost excludeFilter://*/shared/*\n# api.test 192.0.2.1\n'
   const preview = async (value: string) => projectRows(engine.project(value))
   const state: Snapshot = {
-    target: null,
     isPaused: false,
     isMaximized: false,
-    recent: [],
     addresses: [],
-    mobile: null,
     profiles: [],
     activeId: randomUUID(),
-    proxy: { isRunning: true, port: 8899, isRecordingAll: false, system: null, extension: null },
+    proxy: {
+      isRunning: true,
+      port: 8899,
+      isRecordingAll: false,
+      isWatchingPages: true,
+      system: null,
+      extension: null
+    },
     ruleRevision: 2,
     ruleText: text,
     rules: projectRows(engine.project(text)),
     requests: [],
     notice: '',
+    trace: { active: null, items: [] },
     responseEdits: [],
     https: {
       isDamaged: false,
@@ -86,7 +125,10 @@ const fixture = () => {
       state: () => ({ running: false as const, mocks: 0 }),
       launch: vi.fn(async () => ({ running: false as const, mocks: 0 })),
       evalScript: vi.fn(async () => ({ type: 'number', value: '2' }))
-    } as unknown as Workbench['managed']
+    } as unknown as Workbench['managed'],
+    phone: createPhone(),
+    traces: {} as Workbench['traces'],
+    runTrace: vi.fn(async () => undefined)
   }
   const version = { profileId: state.activeId, revision: state.ruleRevision }
   return { workbench, state, text, version }
@@ -112,12 +154,24 @@ describe('WAVELOCK MCP', () => {
         fields: [{ path: ['__proto__'], value: 'a' }]
       }).success
     ).toBe(false)
+    expect(tools.page_hover.access).toBe('write')
+    expect(tools.page_drag.access).toBe('write')
+    expect(tools.page_scroll.access).toBe('write')
+    expect(tools.page_frames.access).toBe('read')
+    expect(tools.page_upload.access).toBe('confirm')
+    expect(tools.page_drag.inputSchema.safeParse({ from: { selector: '#a' }, dx: 120, dy: 0 }).success).toBe(
+      true
+    )
+    expect(
+      tools.page_upload.inputSchema.safeParse({ selector: '#file', files: ['C:/demo.txt'] }).success
+    ).toBe(true)
+    expect(tools.page_upload.inputSchema.safeParse({ selector: '#file', files: [] }).success).toBe(false)
+    expect(tools.page_scroll.inputSchema.safeParse({ dy: 400, position: 'bottom' }).success).toBe(true)
     for (const name of [
       'requests_clear',
       'system_proxy',
       'https_set',
       'certificate',
-      'mobile_start',
       'export',
       'profile_delete',
       'rule_delete'
@@ -146,22 +200,19 @@ describe('WAVELOCK MCP', () => {
       })
     ).toBeUndefined()
   })
-  it('规则地址保留完整值，普通摘要不传递请求头值、正文和配对二维码', async () => {
+  it('规则地址保留完整值，普通摘要不传递请求头值和正文', async () => {
     const { workbench, state } = fixture()
     state.rules = await workbench.preview(
       'app.test/a?token=example-secret reqHeaders://(example-secret) resBody://(example-secret)'
     )
-    state.mobile = { qr: 'example-secret', origin: 'http://127.0.0.1', isPaired: false }
-    const list = await query(workbench, { name: 'rules', input: {} }) as {
+    const list = (await query(workbench, { name: 'rules', input: {} })) as {
       items: { patterns: string[]; operations: string[] }[]
     }
     expect(list.items[0].patterns).toEqual(['app.test/a?token=example-secret'])
     expect(list.items[0].operations).toEqual(['reqHeaders', 'resBody'])
     expect(JSON.stringify(list).match(/example-secret/g)).toHaveLength(1)
-    for (const name of ['mobile_status', 'status'] as const) {
-      const output = await query(workbench, { name, input: {} })
-      expect(JSON.stringify(output)).not.toContain('example-secret')
-    }
+    const output = await query(workbench, { name: 'status', input: {} })
+    expect(JSON.stringify(output)).not.toContain('example-secret')
   })
   it('请求详情按指定方向读取，图片只在桌面端预览', async () => {
     const { workbench } = fixture()
@@ -406,6 +457,59 @@ describe('WAVELOCK MCP', () => {
       expect(await call('requests_wait', { search: '/none', timeoutMs: 200 })).toMatchObject({
         code: 'WAIT_TIMEOUT'
       })
+    } finally {
+      agent.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+  it('USB 手机首次访问需要确认，同次接入不再询问，切换权限后收回授权', async () => {
+    const { workbench } = fixture()
+    const dir = await mkdtemp(join(tmpdir(), 'wavelock-phone-'))
+    const path = join(dir, 'session.json')
+    const tasks: AgentTask[] = []
+    let result: 'ok' | 'denied' = 'denied'
+    const agent = createAgent({
+      workbench,
+      path,
+      config: { command: 'node', args: [] },
+      sync: () => undefined,
+      send: (event) => {
+        if (event.type !== 'task') return
+        tasks.push(event)
+        void agent.control({ kind: 'answer', id: event.id, result })
+      }
+    })
+    const call = async (name: string, input: Record<string, unknown> = {}) => {
+      const session = sessionSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+      const socket = createConnection(pipeAddress(session.id))
+      try {
+        const response = readFrame(socket, 5000)
+        socket.write(JSON.stringify({ name, token: session.token, input }) + '\n')
+        return (await response) as { success: boolean; code?: string; data?: Record<string, unknown> }
+      } finally {
+        socket.destroy()
+      }
+    }
+    const serial = 'PHONE1'
+    try {
+      await agent.control({ kind: 'mode', mode: 'read' })
+      expect(await call('phone_connect', { serial })).toMatchObject({ code: 'READ_ONLY' })
+      await agent.control({ kind: 'mode', mode: 'write' })
+      expect(await call('phone_pages', { serial })).toMatchObject({ code: 'PHONE_NOT_CONNECTED' })
+      expect(await call('phone_connect', { serial })).toMatchObject({ code: 'DENIED' })
+      expect(await call('phone_pages', { serial })).toMatchObject({ code: 'PHONE_NOT_CONNECTED' })
+      result = 'ok'
+      expect(await call('phone_connect', { serial })).toMatchObject({
+        success: true,
+        data: { model: '测试机', items: [{ id: 'A', url: 'https://a.test/' }] }
+      })
+      expect(tasks.at(-1)?.detail).toContain(serial)
+      const asked = tasks.length
+      expect((await call('phone_connect', { serial })).success).toBe(true)
+      expect((await call('phone_pages', { serial })).success).toBe(true)
+      expect(tasks).toHaveLength(asked)
+      await agent.control({ kind: 'mode', mode: 'read' })
+      expect(await call('phone_pages', { serial })).toMatchObject({ code: 'PHONE_NOT_CONNECTED' })
     } finally {
       agent.dispose()
       await rm(dir, { recursive: true, force: true })

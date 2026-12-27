@@ -41,7 +41,7 @@ const createPair = (onChange: () => void) => {
           const reply=await response.json()
           location.replace(location.origin+reply.path)
         })
-        .catch(()=>{document.body.textContent='配对失败，请在电脑上关闭共享后重新扫码。'})
+        .catch(()=>{document.body.textContent='配对失败，请在电脑上停止 Wi-Fi 代理后重新扫码。'})
       </script></body></html>`)
       return true
     }

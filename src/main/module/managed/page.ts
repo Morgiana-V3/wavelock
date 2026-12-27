@@ -1,34 +1,71 @@
-/** 页面内执行的辅助函数。以字符串形式注入，只读取或操作调用方指定的元素。 */
+/** 页面内执行的辅助函数。以字符串形式注入，支持穿透开放 Shadow DOM 与同源 iframe。 */
 
-/** 按可见文字查找最合适的元素：优先可交互元素与完全匹配，其次最内层包含该文字的元素。 */
+/** 递归收集当前文档、开放 Shadow DOM 及同源 iframe 内的所有根节点。 */
+const collectRoots = `const collectRoots = (root, out = []) => {
+  if (!root || out.includes(root)) return out
+  out.push(root)
+  const walker = (root.ownerDocument || root).createTreeWalker(root, NodeFilter.SHOW_ELEMENT)
+  let node
+  while ((node = walker.nextNode())) {
+    if (node.shadowRoot) collectRoots(node.shadowRoot, out)
+    if (node.tagName === 'IFRAME') {
+      try {
+        if (node.contentDocument) collectRoots(node.contentDocument, out)
+      } catch {}
+    }
+  }
+  return out
+}`
+
+/** 穿透开放 Shadow DOM 与同源 iframe 按 CSS 选择器查找元素。 */
+const queryDeep = `(selector) => {
+  ${collectRoots}
+  for (const root of collectRoots(document)) {
+    try {
+      const hit = root.querySelector(selector)
+      if (hit) return hit
+    } catch {}
+  }
+  return null
+}`
+
+/** 穿透开放 Shadow DOM 与同源 iframe 按可见文字查找最合适的元素。 */
 const findByText = `(want, exact) => {
+  ${collectRoots}
   const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase()
   const target = norm(want)
   const visible = (el) => {
     const r = el.getBoundingClientRect()
     if (!r.width || !r.height) return false
-    const s = getComputedStyle(el)
+    const s = (el.ownerDocument.defaultView || window).getComputedStyle(el)
     return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) !== 0
   }
   const label = (el) => norm(el.innerText || el.getAttribute('aria-label') || el.value || el.getAttribute('placeholder') || el.title || el.alt)
   const hit = (text) => exact ? text === target : text.includes(target)
   const controls = 'button,a,[role],input,textarea,select,label,summary,option,[onclick],[tabindex],[contenteditable=""],[contenteditable="true"]'
+  const roots = collectRoots(document)
   let best = null
-  for (const el of document.querySelectorAll(controls)) {
-    const text = label(el)
-    if (!hit(text) || !visible(el)) continue
-    const score = (text === target ? 0 : 1) * 1e6 + text.length
-    if (!best || score < best.score) best = { el, score }
+  for (const root of roots) {
+    for (const el of root.querySelectorAll(controls)) {
+      const text = label(el)
+      if (!hit(text) || !visible(el)) continue
+      const score = (text === target ? 0 : 1) * 1e6 + text.length
+      if (!best || score < best.score) best = { el, score }
+    }
   }
   if (best) return best.el
-  const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT)
-  let node, found = null
-  while ((node = walker.nextNode())) {
-    const el = node.parentElement
-    if (!el || !visible(el)) continue
-    const text = norm(el.innerText)
-    if (!hit(text)) continue
-    if (!found || text.length < norm(found.innerText).length) found = el
+  let found = null
+  for (const root of roots) {
+    const doc = root.ownerDocument || root
+    const walker = doc.createTreeWalker(root === doc ? (doc.body || doc.documentElement) : root, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) {
+      const el = node.parentElement
+      if (!el || !visible(el)) continue
+      const text = norm(el.innerText)
+      if (!hit(text)) continue
+      if (!found || text.length < norm(found.innerText).length) found = el
+    }
   }
   return found
 }`
@@ -42,12 +79,34 @@ const describeElement = `function () {
   return name + id + cls + (text ? ' "' + text + '"' : '')
 }`
 
-/** 检查点击坐标处是否是目标本身或其子元素，遮罩、弹窗盖住时返回遮挡元素的描述。 */
+/** 检查点击坐标处是否是目标本身或其子元素，兼容开放 Shadow DOM 和同源 iframe。 */
 const hitTest = `function (x, y) {
-  if (this.getRootNode() !== document) return null
-  const top = document.elementFromPoint(x, y)
+  const doc = this.ownerDocument
+  let lx = x
+  let ly = y
+  let win = doc.defaultView
+  while (win && win !== window) {
+    const frame = win.frameElement
+    if (!frame) break
+    const rect = frame.getBoundingClientRect()
+    lx -= rect.left
+    ly -= rect.top
+    win = frame.ownerDocument.defaultView
+  }
+  const deepPoint = (root, px, py) => {
+    let top = root.elementFromPoint ? root.elementFromPoint(px, py) : null
+    while (top && top.shadowRoot && top.shadowRoot.elementFromPoint) {
+      const inner = top.shadowRoot.elementFromPoint(px, py)
+      if (!inner || inner === top) break
+      top = inner
+    }
+    return top
+  }
+  const top = deepPoint(doc, lx, ly)
   if (!top || top === this || this.contains(top)) return null
   if (top.tagName === 'LABEL' && top.control === this) return null
+  const root = this.getRootNode()
+  if (root instanceof ShadowRoot && (top === root.host || root.contains(top))) return null
   const describe = ${describeElement}
   return describe.call(top)
 }`
@@ -70,9 +129,9 @@ const prepareFill = `function (value) {
   }
   el.focus()
   if (el.isContentEditable) {
-    const range = document.createRange()
+    const range = el.ownerDocument.createRange()
     range.selectNodeContents(el)
-    const selection = getSelection()
+    const selection = (el.ownerDocument.defaultView || window).getSelection()
     selection.removeAllRanges()
     selection.addRange(range)
     return { kind: 'editable' }
@@ -88,7 +147,8 @@ const prepareFill = `function (value) {
 const forceValue = `function (value) {
   const el = this
   if (el.value === value) return true
-  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const view = el.ownerDocument.defaultView || window
+  const proto = el.tagName === 'TEXTAREA' ? view.HTMLTextAreaElement.prototype : view.HTMLInputElement.prototype
   const setter = Object.getOwnPropertyDescriptor(proto, 'value').set
   setter.call(el, value)
   el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -96,4 +156,56 @@ const forceValue = `function (value) {
   return el.value === value
 }`
 
-export { findByText, describeElement, hitTest, prepareFill, forceValue }
+/** 从触发按钮、label 或上传容器中找到实际关联的 input[type=file]。 */
+const resolveFileInput = `function () {
+  const el = this
+  if (el.tagName === 'INPUT' && el.type === 'file') return el
+  if (el.tagName === 'LABEL' && el.control && el.control.tagName === 'INPUT' && el.control.type === 'file') return el.control
+  const inside = el.querySelector && el.querySelector('input[type="file"]')
+  if (inside) return inside
+  if (el.shadowRoot) {
+    const inShadow = el.shadowRoot.querySelector('input[type="file"]')
+    if (inShadow) return inShadow
+  }
+  const parent = el.parentElement
+  if (parent) {
+    const inputs = parent.querySelectorAll('input[type="file"]')
+    if (inputs.length === 1) return inputs[0]
+  }
+  return null
+}`
+
+/** 滚动指定容器或文档视口，返回滚动后的位置与最大可滚动范围。 */
+const scrollElement = `function (dx, dy, position) {
+  const el = this
+  const doc = el.ownerDocument || document
+  const isDoc = el === doc.documentElement || el === doc.body || el === doc.scrollingElement
+  const box = isDoc ? (doc.scrollingElement || doc.documentElement) : el
+  if (position === 'intoView' && !isDoc) {
+    el.scrollIntoView({ block: 'center', inline: 'center' })
+  } else if (position === 'top') {
+    box.scrollTop = 0
+    box.scrollLeft = 0
+  } else if (position === 'bottom') {
+    box.scrollTop = box.scrollHeight
+  } else {
+    box.scrollBy({ left: dx || 0, top: dy || 0 })
+  }
+  return {
+    scrollX: Math.round(box.scrollLeft),
+    scrollY: Math.round(box.scrollTop),
+    maxScrollX: Math.max(0, Math.round(box.scrollWidth - box.clientWidth)),
+    maxScrollY: Math.max(0, Math.round(box.scrollHeight - box.clientHeight))
+  }
+}`
+
+export {
+  queryDeep,
+  findByText,
+  describeElement,
+  hitTest,
+  prepareFill,
+  forceValue,
+  resolveFileInput,
+  scrollElement
+}

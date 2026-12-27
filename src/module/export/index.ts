@@ -28,7 +28,7 @@ const destinationSchema = z
   })
   .strict()
 type Destination = z.infer<typeof destinationSchema>
-type ExportKind = 'requests' | 'rules' | 'certificate'
+type ExportKind = 'requests' | 'rules' | 'certificate' | 'trace'
 
 export type { Destination, ExportKind }
 export { destinationSchema, exportName, folders }

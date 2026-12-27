@@ -16,7 +16,7 @@
           只改字段
           <Tooltip
             label="字段修改说明"
-            text="仅替换勾选的字段，其他值来自原服务。按方法和路径匹配，忽略查询参数。停用 HTTPS 调试或切换环境后恢复。"
+            text="仅替换勾选的字段，其他值来自原服务。按方法和路径匹配，忽略查询参数。关闭「允许 HTTPS」或切换环境后恢复。"
           />
         </h3>
         <button
@@ -237,7 +237,7 @@ const save = async () => {
   .address {
     display: block;
     padding: 9px 12px;
-    border-radius: 8px;
+    border-radius: 6px;
     background: var(--soft);
     font: 13px/21px var(--mono);
     overflow-wrap: anywhere;
@@ -279,7 +279,7 @@ const save = async () => {
     max-height: 36dvh;
     margin-bottom: 13px;
     border: var(--hairline);
-    border-radius: 10px;
+    border-radius: 8px;
     overflow: auto;
   }
   .field {

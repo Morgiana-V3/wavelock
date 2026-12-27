@@ -4,8 +4,8 @@ import { limit } from '@/config/limit'
 import { file } from '@/main/lib/file'
 import { getErrorCode, problem } from '@/main/lib/result'
 import {
-  demoSite,
   legacySchema,
+  oldDemo,
   settingsSchema,
   type Mutation,
   type Rule,
@@ -27,7 +27,6 @@ type Override = {
 const initial = (): Settings => {
   const id = randomUUID()
   return {
-    recent: [],
     profiles: [{ id, name: '默认环境', rules: [], ruleText: '' }],
     activeId: id,
     port: limit.proxyPort,
@@ -77,11 +76,10 @@ const readSettings = async (path: string, legacyPath?: string, previousPath?: st
   const old = legacyPath ? await file.readJson(legacyPath) : undefined
   if (old !== undefined) {
     const legacy = legacySchema.parse(old)
-    settings.recent = legacy.recent
     const profile = settings.profiles[0]
     profile.rules = legacy.rules.map(({ scope, rule }) => ({
       ...rule,
-      site: scope === 'demo' ? demoSite : scope
+      site: scope === oldDemo.scope ? oldDemo.host : scope
     }))
     profile.ruleText = formatRuleText(profile.rules)
   }
@@ -110,6 +108,7 @@ const createRuleService = async (
     warning = '设置读取失败。已保留原文件，本次配置仅在内存生效。'
   }
   const engine = createEngine()
+  engine.pages.watch(settings.isWatchingPages !== false)
   let revision = 0
   /** 临时覆盖只在内存生效，按新到旧前置于当前环境，重启或到期后自动消失。 */
   let overrides: Override[] = []
@@ -147,6 +146,7 @@ const createRuleService = async (
       revision++
     }
     settings = next
+    engine.pages.watch(settings.isWatchingPages !== false)
   }
   const saveText = async (text: string, previous = getProfile().rules) => {
     const ruleText = text.replace(/\r\n?/g, '\n')
@@ -157,15 +157,6 @@ const createRuleService = async (
     )
     await commit({ ...settings, profiles })
   }
-
-  /** 最近只保存来源，路径及参数不会落盘。 */
-  const remember = (origin: string) => {
-    const recent = [origin, ...settings.recent.filter((item) => item !== origin)].slice(0, limit.recent)
-    return commit({ ...settings, recent })
-  }
-
-  /** 清空历史，保留全部环境和规则。 */
-  const forget = () => commit({ ...settings, recent: [] })
 
   const applyOverrides = async (next: Override[]) => {
     await engine.apply(effective(getProfile().ruleText ?? '', next))
@@ -205,7 +196,12 @@ const createRuleService = async (
     const { profiles, activeId } = settings
     const { rules } = getProfile()
     if (command.kind === 'configure') {
-      return commit({ ...settings, port: command.port, isRecordingAll: command.isRecordingAll })
+      return commit({
+        ...settings,
+        port: command.port,
+        isRecordingAll: command.isRecordingAll,
+        isWatchingPages: command.isWatchingPages ?? settings.isWatchingPages
+      })
     }
     if (command.kind === 'createProfile' || command.kind === 'renameProfile') {
       if (
@@ -276,8 +272,6 @@ const createRuleService = async (
       revision++
     },
     close: engine.close,
-    remember,
-    forget,
     update,
     addOverride,
     removeOverrides,
@@ -311,9 +305,6 @@ const createRuleService = async (
     get ruleRevision() {
       return revision
     },
-    get recent() {
-      return settings.recent
-    },
     get activeId() {
       return settings.activeId
     },
@@ -325,6 +316,9 @@ const createRuleService = async (
     },
     get isRecordingAll() {
       return settings.isRecordingAll
+    },
+    get isWatchingPages() {
+      return settings.isWatchingPages !== false
     },
     get warning() {
       return warning

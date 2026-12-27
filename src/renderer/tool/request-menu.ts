@@ -3,7 +3,7 @@ import { Copy, Terminal } from 'lucide-vue-next'
 import type { Traffic } from '@/type/traffic'
 import { toast } from '@/renderer/component/Toast'
 import { copy } from './copy'
-import { copyItem, items, openMenu, selectedText, type MenuItem } from './menu'
+import { copyItem, items, openMenu, type MenuItem } from './menu'
 import { curlFor, fieldText } from './request-table'
 import { hintFor } from './payload'
 
@@ -26,13 +26,7 @@ const urlItems = (row: Traffic) => {
 }
 
 const addressMenu = (event: MouseEvent, row: Traffic) => {
-  const selection = selectedText(event)
-  openMenu(
-    event,
-    '请求地址',
-    [selection ? copyItem('复制选中内容', selection) : false, copyItem('复制网址', row.url)],
-    urlItems(row)
-  )
+  openMenu(event, '请求地址', [copyItem('复制网址', row.url)], urlItems(row))
 }
 const copyDetail = async (id: string, request: boolean, body: boolean) => {
   const reply = await window.wavelock.detail(id, body ? (request ? 'request' : 'response') : 'none')

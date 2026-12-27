@@ -197,7 +197,7 @@ const commentLines = (view: EditorView) => {
 }
 const toggleSelection = (view: EditorView) => {
   const { selected, disabled } = commentLines(view)
-  return changeLines(view, selected, disabled, true)
+  return changeLines(view, selected, disabled, false)
 }
 
 /** 选区内点击时保留原选区。点在其他行或行号区时，以右键所在行作为目标。 */
@@ -334,7 +334,7 @@ onMounted(() => {
         lineNumbers(),
         history(),
         decorations,
-        placeholder('api.example.com 127.0.0.1:8080'),
+        placeholder('api.example.com 127.0.0.1:8080\n# 编辑完成后按 Ctrl+S 或点击「保存」生效'),
         EditorView.contentAttributes.of({
           'aria-label': '规则文本',
           'aria-multiline': 'true',
@@ -356,8 +356,7 @@ onMounted(() => {
         ]),
         EditorView.domEventHandlers({
           compositionstart: () => emit('composing', true),
-          compositionend: () => emit('composing', false),
-          blur: () => emit('save')
+          compositionend: () => emit('composing', false)
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromSnapshot))) {
@@ -390,58 +389,81 @@ const toggle = (number: number, disabled: boolean, end = number) => {
   const lines = Array.from({ length: end - number + 1 }, (_, index) => number + index)
   changeLines(editor, lines, disabled, true)
 }
-defineExpose({ reveal, toggle })
+
+const commentCurrent = () => {
+  if (!editor) return
+  editor.focus()
+  toggleSelection(editor)
+}
+
+defineExpose({ reveal, toggle, commentCurrent })
 </script>
 <style lang="less" scoped>
 .view--rule-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
   min-width: 0;
-  padding: 9px 0;
-  overflow: clip;
-  border: var(--border);
-  border-radius: 11px;
+  min-height: 0;
+  overflow: hidden;
   background: var(--paper);
+
   &.is-invalid {
-    border-color: var(--danger);
+    box-shadow: inset 0 0 0 1px var(--danger);
   }
+
   :deep(.cm-editor) {
-    font: 13px/23px var(--mono);
+    height: 100%;
+    font: 13px/24px var(--mono);
     color: var(--ink);
+    background: var(--paper);
+
     &.cm-focused {
       outline: none;
     }
+
     .cm-scroller {
-      height: auto;
-      overflow-y: hidden;
-      overscroll-behavior-x: contain;
+      height: 100%;
+      overflow: auto;
+      overscroll-behavior: contain;
+      padding: 10px 0 16px;
       font: inherit;
     }
+
     .cm-content {
-      min-height: 3lh;
+      min-height: 100%;
       padding: 0;
-      caret-color: var(--ink);
+      caret-color: var(--accent);
       tab-size: 4;
     }
+
     .cm-gutters {
-      border: none;
+      border-right: var(--hairline);
       background: var(--paper);
       color: var(--subtle);
       user-select: none;
     }
+
     .cm-lineNumbers .cm-gutterElement {
-      min-width: 42px;
-      padding: 0 13px 0 8px;
+      min-width: 44px;
+      padding: 0 12px 0 10px;
       font-size: 12px;
     }
+
     .cm-line {
-      padding: 0 14px 0 5px;
+      padding: 0 16px 0 10px;
     }
+
     .cm-placeholder {
       color: var(--subtle);
     }
+
     .rule-colors();
+
     .cm-line.has-warning {
-      box-shadow: inset 2px 0 var(--danger);
+      box-shadow: inset 2px 0 var(--warning);
     }
+
     .cm-content .is-error {
       background: var(--alert);
       box-shadow: inset 2px 0 var(--danger);

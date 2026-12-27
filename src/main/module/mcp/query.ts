@@ -13,6 +13,20 @@ const page = <T>(items: T[], { offset = 0, limit = 30 }: { offset?: number; limi
   offset,
   items: items.slice(offset, offset + limit)
 })
+const cutText = (text: string, offset = 0, maxChars = 8192) => {
+  const start = Math.min(offset, text.length)
+  let end = Math.min(start + maxChars, text.length)
+  // 续读位置与 JS 字符串索引一致，不在 emoji 的代理对中间分段。
+  if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end += end === start + 1 ? 1 : -1
+  const truncated = end < text.length
+  return {
+    text: text.slice(start, end),
+    totalChars: text.length,
+    offset: start,
+    nextOffset: truncated ? end : undefined,
+    truncated
+  }
+}
 const version = (state: Snapshot) => ({ profileId: state.activeId, revision: state.ruleRevision })
 const summary = (state: Snapshot) => ({
   ...version(state),
@@ -25,10 +39,8 @@ const summary = (state: Snapshot) => ({
     sites: state.https.activeSites
   },
   recording: { paused: state.isPaused, requests: state.requests.length },
-  target: state.target,
   managed: state.managed ?? null,
   overrides: state.overrides?.length ?? 0,
-  mobile: state.mobile ? { isPaired: state.mobile.isPaired } : null,
   notice: state.notice
 })
 
@@ -138,20 +150,7 @@ const query = async (workbench: Workbench, call: ToolCall, view?: AgentAnswer['v
         destination,
         changeNote
       } = await workbench.detail(id, body ?? 'none')
-      const preview = (text: string) => {
-        const start = Math.min(offset, text.length)
-        let end = Math.min(start + maxChars, text.length)
-        // 续读位置与 JS 字符串索引一致，不在 emoji 的代理对中间分段。
-        if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end += end === start + 1 ? 1 : -1
-        const truncated = end < text.length
-        return {
-          text: text.slice(start, end),
-          totalChars: text.length,
-          offset: start,
-          nextOffset: truncated ? end : undefined,
-          truncated
-        }
-      }
+      const preview = (text: string) => cutText(text, offset, maxChars)
       return {
         request: state.requests.find((item) => item.id === id),
         requestHeaders,
@@ -165,16 +164,8 @@ const query = async (workbench: Workbench, call: ToolCall, view?: AgentAnswer['v
     }
     case 'response_edits':
       return state.responseEdits.map(({ key, fields }) => ({ key, paths: fields.map((field) => field.path) }))
-    case 'mobile_status': {
-      const { addresses, mobile, target } = state
-      return {
-        addresses,
-        mobile: mobile ? { origin: mobile.origin, isPaired: mobile.isPaired } : null,
-        isLocal: !!target?.isLocal
-      }
-    }
     default:
       throw problem('UNKNOWN_TOOL', '无效的读取操作。')
   }
 }
-export { summary, query, version, describe }
+export { summary, query, version, describe, cutText }

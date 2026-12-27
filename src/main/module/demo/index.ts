@@ -1,1 +1,0 @@
-export { openDemo } from './service'

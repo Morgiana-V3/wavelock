@@ -3,16 +3,17 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 5px 12px;
-  border-radius: 8px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: 6px;
   font: 500 13px/20px var(--body);
   color: var(--text);
   white-space: nowrap;
   transition:
     color var(--speed),
     background var(--speed),
-    border-color var(--speed);
+    border-color var(--speed),
+    box-shadow var(--speed);
 
   @media (hover: hover) {
     &:hover:enabled {
@@ -29,25 +30,30 @@
 .secondary() {
   .action();
   border: var(--border);
-  background: var(--paper);
+  background: var(--elevated);
 
   @media (hover: hover) {
     &:hover:enabled {
       background: var(--soft);
+      border-color: var(--subtle);
     }
   }
 }
 
 .primary() {
   .action();
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--primary);
+  color: var(--primary-ink);
 
   @media (hover: hover) {
     &:hover:enabled {
-      background: #393939;
-      color: var(--paper);
+      background: var(--primary-hover);
+      color: var(--primary-ink);
     }
+  }
+
+  &:active:enabled {
+    background: var(--primary-hover);
   }
 }
 
@@ -62,24 +68,26 @@
 
 .input-box() {
   width: 100%;
-  padding: 8px 11px;
+  padding: 7px 11px;
   border: var(--border);
-  border-radius: 9px;
+  border-radius: 6px;
   background: var(--paper);
   font: 13px/20px var(--body);
   color: var(--ink);
   transition:
     border-color var(--speed),
-    box-shadow var(--speed);
+    box-shadow var(--speed),
+    background var(--speed);
 
   &:hover:enabled {
-    border-color: #bfbfc2;
+    border-color: var(--subtle);
   }
 
+  &:focus,
   &:is(select):focus,
   &:open {
     outline: none;
-    border-color: var(--subtle);
+    border-color: var(--accent);
     box-shadow: var(--ring);
   }
 
@@ -98,6 +106,125 @@
   }
 }
 
+// 工具栏按钮不带边框，靠位置和悬停底色识别，避免整排描边。
+.tool() {
+  .action();
+  min-height: 30px;
+  padding: 4px 9px;
+  color: var(--muted);
+
+  svg {
+    pointer-events: none;
+  }
+}
+
+// 搜索框和工具栏里的输入框，用浅底色代替描边。
+.quiet-field() {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--ink);
+  transition:
+    border-color var(--speed),
+    box-shadow var(--speed),
+    background var(--speed);
+
+  &:hover {
+    background: var(--hover);
+  }
+
+  &:focus-within,
+  &:focus,
+  &:open {
+    outline: none;
+    border-color: var(--accent);
+    background: var(--paper);
+    box-shadow: var(--ring);
+  }
+}
+
+// 页面顶部的分段切换。
+.segments() {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--soft);
+  .segment-mark(4px);
+}
+
+// 分段按钮的浮起底色。选中的按钮用 .segment-active()。
+.segment-mark(@radius) {
+  .sliding-mark(@radius);
+
+  &::before {
+    background: var(--segment);
+    box-shadow: var(--segment-shadow);
+  }
+}
+
+.segment-active() {
+  .sliding-target();
+  background: transparent;
+  color: var(--ink);
+}
+
+// 选中底色在选项之间滑动。选中的一项用 .sliding-target() 标出位置。
+.sliding-mark(@radius) {
+  position: relative;
+  anchor-scope: --mark;
+
+  &::before {
+    position: absolute;
+    position-anchor: --mark;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width);
+    height: anchor-size(height);
+    border-radius: @radius;
+    content: '';
+    pointer-events: none;
+    transition:
+      top var(--speed-slow) var(--ease),
+      left var(--speed-slow) var(--ease),
+      width var(--speed-slow) var(--ease);
+  }
+}
+
+.sliding-target() {
+  anchor-name: --mark;
+}
+
+.segment() {
+  .action();
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 10px;
+  border-radius: 4px;
+  position: relative;
+  font-size: 12px;
+  color: var(--muted);
+
+  &[aria-pressed='true'],
+  &.is-active {
+    .sliding-target();
+    background: transparent;
+    color: var(--ink);
+  }
+}
+
+.shortcut-key() {
+  padding: 0 5px;
+  border: var(--hairline);
+  border-radius: 4px;
+  background: var(--paper);
+  font: 11px/17px var(--body);
+  color: var(--subtle);
+  white-space: nowrap;
+}
+
 .ellipsis() {
   min-width: 0;
   overflow: hidden;
@@ -105,37 +232,73 @@
   text-overflow: ellipsis;
 }
 
-// 规则速查与编辑器共用一套语法颜色。
+// 侧栏运行开关的滑块，绿色表示正在运行。
+.switch-track() {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  margin-left: auto;
+  border-radius: 99px;
+  background: var(--outline);
+  transition: background var(--speed);
+
+  &::after {
+    content: '';
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    transition: transform var(--speed-slow) var(--ease);
+  }
+
+  // 启动较慢时用呼吸效果表示正在切换。
+  &.is-moving {
+    animation: switch-wait 0.9s ease-in-out 300ms infinite alternate;
+  }
+
+  &.is-on {
+    background: var(--recording);
+    &::after {
+      transform: translateX(13px);
+    }
+  }
+}
+
+// 规则速查与编辑器共用一套语法颜色（兼容亮暗主题）。
 .rule-colors() {
   .rule-pattern {
-    color: #185bb7;
+    color: var(--syn-pattern);
   }
   .rule-target {
-    color: #b34414;
+    color: var(--syn-target);
   }
   .rule-directive {
-    color: #793ab0;
+    color: var(--syn-directive);
   }
   .rule-modifier {
-    color: #087262;
+    color: var(--syn-modifier);
   }
   .is-comment {
-    color: #6e747e;
+    color: var(--syn-comment);
   }
 }
 
 .label-tag() {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--hover);
+  border-radius: 4px;
+  background: var(--soft);
   font: 500 12px/16px var(--body);
   color: var(--text);
 }
 
 .section-title() {
-  font: 600 22px/1.4 var(--body);
-  letter-spacing: -0.4px;
+  font: 600 20px/1.4 var(--body);
+  letter-spacing: -0.3px;
 }
 
 .confirm-actions() {
@@ -143,10 +306,10 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 22px;
+  padding-top: 20px;
 }
 
 .page-title() {
-  font: 600 17px/1.4 var(--body);
-  letter-spacing: -0.3px;
+  font: 600 15px/1.4 var(--body);
+  letter-spacing: -0.25px;
 }

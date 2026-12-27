@@ -154,6 +154,9 @@ const createSystemProxy = (options: Options) => {
     get state() {
       return session?.active ? (session.manual ? ('manual' as const) : ('direct' as const)) : null
     },
+    get manual() {
+      return session?.active ? session.manual : undefined
+    },
     get needsRestore() {
       return Boolean(session || recovering)
     }

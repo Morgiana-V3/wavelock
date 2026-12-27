@@ -1,11 +1,10 @@
 /** 工作台只接收经过筛选的摘要，正文按需获取。 */
-export type Source = 'desktop' | 'phone' | 'proxy' | 'managed'
+export type Source = 'phone' | 'proxy' | 'managed' | 'usb'
 export type Resource = 'api' | 'document' | 'script' | 'style' | 'image' | 'ws' | 'other'
 export type RuleKind = 'native' | 'mock' | 'forward' | 'host' | 'observe' | 'skip'
 export type Fields = Record<string, string>
 /** 区分原始文本和采集端的缺失原因，避免对说明文字执行 JSON 解析。 */
-export type PreviewReason =
-  'large' | 'unavailable' | 'binary' | 'encoding' | 'evicted' | 'storage'
+export type PreviewReason = 'large' | 'unavailable' | 'binary' | 'encoding' | 'evicted' | 'storage'
 export type DetailSide = 'none' | 'request' | 'response' | 'both'
 export type BodyPreview = { reason: PreviewReason } | { image: string }
 export type PreviewSource = string | BodyPreview
@@ -14,6 +13,8 @@ export type Traffic = {
   style?: { color?: string; backgroundColor?: string; fontStyle?: string; fontWeight?: string }
   id: string
   source: Source
+  /** USB 手机经过本机代理的请求，来源仍为 proxy */
+  isPhone?: boolean
   method: string
   url: string
   resource: Resource
@@ -30,8 +31,6 @@ export type Traffic = {
   /** 规则仍存在时可从详情直接编辑 */
   ruleIds?: string[]
   ruleId?: string
-  /** 临时示例端口会变化，使用此标记回填来源 */
-  isDemo?: boolean
   error?: string
 }
 

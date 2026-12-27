@@ -108,7 +108,7 @@ const save = async () => {
     margin: 18px 0 0;
     padding: 12px 14px;
     background: var(--soft);
-    border-radius: 10px;
+    border-radius: 8px;
     font: 13px/1.65 var(--mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;

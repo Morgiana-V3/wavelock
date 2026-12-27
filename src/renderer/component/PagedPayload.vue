@@ -91,7 +91,7 @@ const jump = (event: Event) => {
     text-align: center;
     font: inherit;
     border: var(--border);
-    border-radius: 5px;
+    border-radius: 4px;
     color: var(--ink);
     &::-webkit-inner-spin-button {
       appearance: none;

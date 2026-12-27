@@ -39,14 +39,14 @@ const confirmText = (call: ToolCall, state: Snapshot, command?: Command) => {
       return '停止本机代理，断开当前连接，关闭 HTTPS 并恢复系统代理设置。'
     case 'system_proxy':
       return call.input.enabled
-        ? '为当前用户开启系统代理，命中规则的域名将通过本机代理。'
+        ? '为当前 Windows 用户开启系统代理，规则里的域名和「HTTPS 范围」里的站点会经过 WAVELOCK。'
         : '关闭系统代理并恢复之前的设置。'
     case 'https_set': {
       if (command?.kind !== 'https' || command.operation.kind !== 'enableHttps')
-        return '关闭 HTTPS 调试，断开正在调试的 HTTPS 连接。'
+        return '关闭「允许 HTTPS」，断开已解密的 HTTPS 连接。'
       const { project, sites, followRules } = command.operation
       return [
-        '允许调试选定站点的 HTTPS 请求和响应。',
+        '解密以下站点的 HTTPS，可以查看和修改请求与响应。',
         project,
         ...sites,
         followRules ? '跟随已启用的规则' : '仅指定站点'
@@ -57,19 +57,11 @@ const confirmText = (call: ToolCall, state: Snapshot, command?: Command) => {
     case 'certificate':
       return [actions[call.input.action], call.input.fingerprint].filter(Boolean).join('\n')
     case 'requests_clear':
-      return '清空当前工作台的所有请求记录，操作无法撤销。'
-    case 'browser_open':
-      return '在独立调试窗口打开\n' + (call.input.url ?? '本地示例')
-    case 'browser_stop':
-      return '关闭独立窗口及手机共享，并清理关联请求记录。'
-    case 'mobile_start':
-      return '通过 ' + call.input.address + ' 向局域网共享当前本地项目。请只在可信网络中配对。'
+      return '清空所有请求记录，无法撤销。'
     case 'export':
       return (
         '将' + contents[call.input.content] + '保存到' + folders[call.input.folder] + '。\n' + call.input.name
       )
-    case 'recent_clear':
-      return '清空最近访问的站点记录。'
     case 'open_local':
       return call.input.target === 'project' ? '在默认浏览器中打开本机项目。' : '打开浏览器扩展目录。'
     default:

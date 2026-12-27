@@ -1,4 +1,5 @@
 /** 从实际输入出发，核对表单、预检、导入与环境持久化的一致性。 */
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -128,7 +129,7 @@ describe('批量导入', () => {
 })
 
 describe('多个环境与升级', () => {
-  it('旧版规则只迁移一次，不修改旧文件；示例与真实域名保留各自的绑定', async () => {
+  it('旧版规则只迁移一次，不修改旧文件；早期示例换成普通域名', async () => {
     const { path, legacy } = await getFile()
     const demo = rule('api.test/demo')
     const online = rule('api.test/search')
@@ -142,12 +143,25 @@ describe('多个环境与升级', () => {
     await writeFile(legacy, old)
     const settings = await start(path, legacy)
     expect(settings.warning).toBe('')
-    expect(settings.getRules().map((item) => item.site)).toEqual(['@demo', 'https://api.test'])
-    expect(settings.recent).toEqual(['https://api.test'])
+    expect(settings.getRules().map((item) => item.site)).toEqual(['demo.wavelock.test', 'https://api.test'])
     expect(settings.ruleText).toContain('$demo.wavelock.test/demo enable://capture')
     await settings.update({ kind: 'delete', id: demo.id })
     expect((await start(path, legacy)).getRules()).toHaveLength(1)
     expect(await readFile(legacy, 'utf8')).toBe(old)
+  })
+  it('旧配置里的示例标记、最近站点仍可读取，保存后不再写回', async () => {
+    const { path } = await getFile()
+    const id = randomUUID()
+    const old = { recent: ['https://api.test'], activeId: id, port: 8899, isRecordingAll: false }
+    const profile = { id, name: '默认环境', rules: [{ ...rule('api.test/demo'), site: '@demo' }] }
+    await writeFile(path, JSON.stringify({ ...old, profiles: [profile] }))
+    const settings = await start(path)
+    expect(settings.warning).toBe('')
+    expect(settings.getRules()[0].site).toBe('demo.wavelock.test')
+    await settings.update({ kind: 'configure', port: 9000, isRecordingAll: false })
+    const saved = await readFile(path, 'utf8')
+    expect(saved).toContain('$demo.wavelock.test/demo')
+    expect(JSON.parse(saved)).not.toHaveProperty('recent')
   })
   it('复制环境后可独立切换、修改、删除和恢复', async () => {
     const { path } = await getFile()

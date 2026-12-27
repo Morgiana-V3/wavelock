@@ -37,7 +37,7 @@
 /** 按出现顺序展示参数与标头，保留同名字段。 */
 import { computed } from 'vue'
 import { Copy } from 'lucide-vue-next'
-import { openMenu, selectedText, copyItem } from '@/renderer/tool/menu'
+import { openMenu, copyItem } from '@/renderer/tool/menu'
 import { fieldText } from '@/renderer/tool/request-table'
 import { copy } from '@/renderer/tool/copy'
 import { prettyJson } from '@/renderer/tool/payload'
@@ -48,14 +48,12 @@ const entries = computed(() =>
   items.map(([key, text]) => ({ key, text, json: parse ? prettyJson(text) : undefined }))
 )
 const fieldMenu = (event: MouseEvent, entry: (typeof entries.value)[number], onName: boolean) => {
-  const selection = selectedText(event)
   const name = copyItem('复制字段名', entry.key)
   const value = copyItem('复制字段值', entry.text)
   openMenu(
     event,
     '字段',
     [
-      selection ? copyItem('复制选中内容', selection, 'Ctrl+C') : false,
       ...(onName ? [name, value] : [value, name]),
       entry.json ? copyItem('复制格式化 JSON', entry.json) : false,
       copyItem('复制这一项', fieldText([[entry.key, entry.text]], parse))
@@ -73,7 +71,7 @@ const fieldMenu = (event: MouseEvent, entry: (typeof entries.value)[number], onN
     min-width: 0;
     overflow-wrap: anywhere;
     padding: 7px 0;
-    border-bottom: 1px solid var(--soft);
+    border-bottom: var(--hairline);
     font: 12px/19px var(--mono);
   }
   .key {

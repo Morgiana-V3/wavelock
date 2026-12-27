@@ -1,24 +1,51 @@
 /** 工作台共用一个气泡，长列表只声明提示内容。弹窗中的提示挂在当前弹窗内。 */
 import { onBeforeUnmount, onMounted } from 'vue'
 import { menu } from '@/renderer/tool/menu'
+import { getNativeArea } from '@/renderer/tool/native-area'
 
 const getAnchor = (target: EventTarget | null) =>
   target instanceof Element ? target.closest<HTMLElement>('[data-tip]') : null
 
 type Pointer = { x: number; y: number }
+
+/** 气泡可用的右边界和下边界。网页在右侧时只用侧栏的宽度，在下方时只用工具栏的高度。 */
+const getLimits = (anchor: HTMLElement) => {
+  const limits = { right: innerWidth, bottom: innerHeight, isTight: false }
+  const native = getNativeArea()
+  if (!native) return limits
+  const target = anchor.getBoundingClientRect()
+  if (target.right <= native.left) return { ...limits, right: native.left, isTight: true }
+  if (target.bottom <= native.top) return { ...limits, bottom: native.top, isTight: true }
+  return limits
+}
+
+/** 收起的侧栏放不下气泡，改用不受网页遮挡的系统提示。 */
+const minWidth = 120
+const needsTitle = (anchor: HTMLElement) => getLimits(anchor).right < minWidth
+
 /** 按整行的空间选择上下方向，避免指针在行内微动时气泡反复翻转。 */
 const position = (tip: HTMLElement, anchor: HTMLElement, pointer?: Pointer) => {
   // 紧邻的配置图标共用右侧空位，小窗口回退到上下方时也不拦截其他行。
   const group = anchor.closest('[data-tips="group-right"]')
   const target = (group ?? anchor).getBoundingClientRect()
-  tip.style.pointerEvents = group || anchor.hasAttribute('data-rule-preview') ? 'none' : ''
-  const margin = 12
-  const gap = pointer ? 16 : 8
+  // 列表行的气泡会盖住相邻行，不能挡住移动和点击。
+  const isRow = Boolean(anchor.closest('[data-tips="row"]'))
+  const limits = getLimits(anchor)
+  tip.style.pointerEvents =
+    group || isRow || limits.isTight || anchor.hasAttribute('data-rule-preview') ? 'none' : ''
+  const margin = limits.isTight ? 2 : 12
+  const gap = pointer ? 16 : limits.isTight ? 6 : 8
+  // 工具栏高度只够一行，放宽宽度避免换行。
+  tip.style.maxWidth = !limits.isTight
+    ? ''
+    : limits.right < innerWidth
+      ? limits.right - 16 + 'px'
+      : 'min(600px, calc(100vw - 24px))'
   const { width, height } = tip.getBoundingClientRect()
   const right =
     !pointer &&
     Boolean(group || anchor.closest('[data-tips="right"]')) &&
-    target.right + gap + width + margin <= innerWidth
+    target.right + gap + width + margin <= limits.right
   tip.classList.toggle('is-right', right)
   if (right) {
     const center = target.top + target.height / 2
@@ -30,11 +57,12 @@ const position = (tip: HTMLElement, anchor: HTMLElement, pointer?: Pointer) => {
     return
   }
   const center = pointer?.x ?? target.left + target.width / 2
-  const left = Math.max(margin, Math.min(center - width / 2, innerWidth - margin - width))
+  const side = limits.isTight ? 8 : margin
+  const left = Math.max(side, Math.min(center - width / 2, limits.right - side - width))
   const above = target.top - gap - margin
-  const below = above < height && innerHeight - target.bottom - gap - margin > above
+  const below = above < height && limits.bottom - target.bottom - gap - margin > above
   const y = below ? (pointer?.y ?? target.bottom) + gap : (pointer?.y ?? target.top) - height - gap
-  const top = Math.max(margin, Math.min(y, innerHeight - height - margin))
+  const top = Math.max(margin, Math.min(y, limits.bottom - height - margin))
 
   tip.classList.toggle('is-below', below)
   tip.style.left = Math.round(left) + 'px'
@@ -55,9 +83,12 @@ const useTooltip = () => {
   let timer: number | undefined
   let pointer: Pointer | undefined
   let frame = 0
+  let titled: HTMLElement | undefined
 
   const close = () => {
     window.clearTimeout(timer)
+    titled?.removeAttribute('title')
+    titled = undefined
     cancelAnimationFrame(frame)
     frame = 0
     pointer = undefined
@@ -80,6 +111,11 @@ const useTooltip = () => {
   const open = (next: HTMLElement, at?: Pointer) => {
     if (!next.offsetWidth || !next.dataset.tip) return close()
     close()
+    if (needsTitle(next)) {
+      titled = next
+      next.title = next.dataset.tip
+      return
+    }
     anchor = next
     pointer = at
     const container = next.closest('dialog[open]') ?? document.body

@@ -39,12 +39,10 @@ type AgentTask = {
   id: string
   action: 'inspect' | 'guard' | 'confirm' | 'navigate'
   title: string
-  allowMobile?: boolean
   detail?: string
   navigation?: Navigation
 }
-type AppliedAction =
-  'browser_open' | 'mobile_start' | 'mobile_stop' | 'https_set' | 'proxy_start' | 'proxy_stop' | 'certificate'
+type AppliedAction = 'https_set' | 'proxy_start' | 'proxy_stop' | 'certificate'
 type AgentEvent =
   | AgentTask
   | { type: 'applied'; action: AppliedAction }

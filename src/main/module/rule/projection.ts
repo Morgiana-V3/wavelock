@@ -1,7 +1,7 @@
 /** 用原生编译结果填充列表。表单只接管能无损往返的规则，其余直接定位原文。 */
 import { randomUUID } from 'node:crypto'
-import { demoSite, ruleSchema, type Action, type Rule } from '@/module/rule/dto'
-import { demoHost, formatLine, isLocalService } from '@/module/rule/document'
+import { ruleSchema, type Action, type Rule } from '@/module/rule/dto'
+import { formatLine, isLocalService } from '@/module/rule/document'
 import type { NativeRow } from '@/module/rule/native'
 import { parsePattern } from '@/module/rule/address'
 
@@ -56,7 +56,7 @@ const asForm = (row: NativeRow, id: string): Rule | undefined => {
   const result = ruleSchema.safeParse({
     id,
     isEnabled: row.enabled,
-    site: pattern.site === demoHost ? demoSite : pattern.site,
+    site: pattern.site,
     includeChildren: plain !== site,
     path,
     method: method || '*',

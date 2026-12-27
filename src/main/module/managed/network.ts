@@ -1,6 +1,7 @@
 /** 从浏览器视角记录托管页面的网络请求。直连（绕过代理）的请求、缓存命中、CORS 失败和模拟响应都会出现。 */
 import { readPreview, previewCapacity, type Capture } from '@/main/module/capture'
-import type { Fields, PreviewSource } from '@/type/traffic'
+import { cancelled } from '@/module/trace'
+import type { Fields, PreviewSource, Source } from '@/type/traffic'
 
 type Response = { status: number; headers: Fields; mimeType?: string; fromDiskCache?: boolean }
 type Entry = { id: string; method: string; response?: Response; note?: string }
@@ -17,7 +18,12 @@ const internalPage =
   /^(?:chrome|edge|devtools|chrome-search|chrome-untrusted|chrome-extension|extension)[\w-]*:/i
 const opcodes: Record<number, string> = { 1: 'text', 2: 'binary', 8: 'close', 9: 'ping', 10: 'pong' }
 
-const createRecorder = (capture: Capture, send: Send, notes: Map<string, string>) => {
+const createRecorder = (
+  capture: Capture,
+  send: Send,
+  notes: Map<string, string>,
+  source: Extract<Source, 'managed' | 'usb'> = 'managed'
+) => {
   const entries = new Map<string, Entry>()
   const sockets = new Map<string, string>()
   /** 不受记录暂停影响，供等待网络空闲使用。 */
@@ -88,7 +94,7 @@ const createRecorder = (capture: Capture, send: Send, notes: Map<string, string>
         inflight.add(requestId)
         const wallTime = typeof params.wallTime === 'number' ? Math.round(params.wallTime * 1000) : undefined
         const id = capture.start({
-          source: 'managed',
+          source,
           url,
           method: request.method,
           headers: lower(request.headers),
@@ -119,7 +125,7 @@ const createRecorder = (capture: Capture, send: Send, notes: Map<string, string>
           : params.corsErrorStatus
             ? 'CORS：' + String((params.corsErrorStatus as { corsError?: string }).corsError ?? '')
             : params.canceled
-              ? '已取消'
+              ? cancelled
               : (text.match(/^net::ERR_[A-Z_]+/)?.[0] ?? (text || '请求未完成'))
         close(requestId, 0, { status: 0, error: reason })
         return
@@ -127,7 +133,7 @@ const createRecorder = (capture: Capture, send: Send, notes: Map<string, string>
       case 'Network.webSocketCreated': {
         const url = URL.parse(String(params.url ?? ''))
         if (!url) return
-        const id = capture.start({ source: 'managed', url, method: 'GET', headers: {}, type: 'websocket' })
+        const id = capture.start({ source, url, method: 'GET', headers: {}, type: 'websocket' })
         if (id) {
           entries.set(requestId, { id, method: 'GET' })
           sockets.set(requestId, id)

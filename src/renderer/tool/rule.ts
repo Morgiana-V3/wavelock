@@ -18,9 +18,9 @@ const examples = {
     source: 'api.example.com/user',
     value: '200 · { "name": "小明" }'
   },
-  observe: { title: '查看选定的请求，不改变响应', source: 'app.example.com', value: 'enable://capture' },
+  observe: { title: '只记录匹配的请求，不改变响应', source: 'app.example.com', value: 'enable://capture' },
   skip: {
-    title: '启用 hide，不写入请求列表，其他匹配操作仍可生效。',
+    title: '不在请求列表里显示，其他匹配的规则仍然生效。',
     source: 'static.example.com',
     value: 'enable://hide'
   }
@@ -31,9 +31,7 @@ const sampleRequest = (rule: Rule) => {
   const entry = getPattern(rule)
   const base = entry
     ? (entry.protocol ? entry.site : 'http://' + entry.site).replace(/\*{1,2}\./, 'dev.')
-    : rule.site === '@demo'
-      ? 'http://demo.wavelock.test'
-      : 'http://example.test'
+    : 'http://example.test'
   const path = rule.path.endsWith('/*') ? rule.path.slice(0, -1) + 'users' : rule.path
   const pattern = rule.row?.patterns[0]?.replace(/^\$/, '')
   const literal =
@@ -41,7 +39,7 @@ const sampleRequest = (rule: Rule) => {
   const url =
     (rule.action.kind === 'native' && literal && !literal.includes('*') && URL.parse(literal)) ||
     new URL(base + path)
-  return { url, isDemo: rule.site === '@demo', method: rule.method === '*' ? 'GET' : rule.method }
+  return { url, method: rule.method === '*' ? 'GET' : rule.method }
 }
 
 const scopeLabel = (rule: Rule) => {

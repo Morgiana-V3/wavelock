@@ -88,20 +88,6 @@ const prepare = (workbench: Workbench, state: Snapshot, call: ToolCall): unknown
       return { kind: 'saveFields', ...call.input }
     case 'response_remove':
       return { kind: 'removeFields', key: call.input.key }
-    case 'browser_open':
-      return call.input.url ? { kind: 'start', url: call.input.url } : { kind: 'demo' }
-    case 'browser_control': {
-      const action = call.input.action
-      if (action === 'show' || action === 'reload') return { kind: action }
-      if (!state.target?.hasWindow) throw problem('NO_TARGET', '请先打开独立窗口。')
-      return state.target.isDevToolsOpen === (action === 'openDevTools') ? undefined : { kind: 'devTools' }
-    }
-    case 'browser_stop':
-      return { kind: 'stop' }
-    case 'mobile_start':
-      return { kind: 'connect', address: call.input.address }
-    case 'mobile_stop':
-      return state.mobile ? { kind: 'disconnect' } : undefined
     case 'export': {
       const { content, folder, name } = call.input
       const destination = { folder, name }
@@ -109,8 +95,6 @@ const prepare = (workbench: Workbench, state: Snapshot, call: ToolCall): unknown
         return { kind: 'https', operation: { kind: 'exportCertificate', destination } }
       return { kind: content === 'rules' ? 'exportProfile' : 'export', destination }
     }
-    case 'recent_clear':
-      return { kind: 'forget' }
     case 'open_local':
       return { kind: call.input.target === 'project' ? 'openProject' : 'openExtension' }
     default:

@@ -21,6 +21,8 @@ type MenuState = {
   y: number
   anchor: Element
   host: HTMLElement
+  /** 由按钮展开的菜单放在下方或右侧，再点一次按钮会收起。 */
+  side?: 'below' | 'right'
 }
 const menu = shallowRef<MenuState>()
 const closeMenu = () => {
@@ -33,30 +35,20 @@ const copyItem = (label: string, value: string, shortcut?: string): MenuItem => 
   shortcut,
   run: () => copy(value)
 })
-const selectedText = (event: MouseEvent) => {
-  const selection = window.getSelection()
-  const target = event.target
-  if (!selection || selection.isCollapsed || !selection.rangeCount || !(target instanceof Node)) return ''
-  const range = selection.getRangeAt(0)
-  if (!range.intersectsNode(target)) return ''
-  const inside = Array.from(range.getClientRects()).some(
-    (r) =>
-      event.clientX >= r.left &&
-      event.clientX <= r.right &&
-      event.clientY >= r.top &&
-      event.clientY <= r.bottom
-  )
-  return inside ? selection.toString() : ''
-}
 
-const openMenu = (event: MouseEvent, label: string, ...groups: MenuChoice[][]) => {
-  if (event.defaultPrevented || !(event.target instanceof Element)) return
+const joinGroups = (groups: MenuChoice[][]) => {
   const entries: MenuItem[] = []
   for (const group of groups) {
     const actions = items(...group)
     if (entries.length && actions.length) actions[0] = { ...actions[0], separator: true }
     entries.push(...actions)
   }
+  return entries
+}
+
+const openMenu = (event: MouseEvent, label: string, ...groups: MenuChoice[][]) => {
+  if (event.defaultPrevented || !(event.target instanceof Element)) return
+  const entries = joinGroups(groups)
   if (!entries.length) return
   event.preventDefault()
   event.stopPropagation()
@@ -70,6 +62,28 @@ const openMenu = (event: MouseEvent, label: string, ...groups: MenuChoice[][]) =
     host: anchor.closest('dialog') ?? document.body,
     x: keyboard ? bounds.left + 12 : event.clientX,
     y: keyboard ? bounds.bottom : event.clientY
+  }
+}
+
+/** 从按钮展开同一套菜单，再次点击时收起。放在下方时右边缘与按钮对齐。 */
+const openDropdown = (
+  anchor: HTMLElement,
+  label: string,
+  groups: MenuChoice[][],
+  side: 'below' | 'right' = 'below'
+) => {
+  if (menu.value?.anchor === anchor) return closeMenu()
+  const entries = joinGroups(groups)
+  if (!entries.length) return
+  const bounds = anchor.getBoundingClientRect()
+  menu.value = {
+    label,
+    items: entries,
+    anchor,
+    host: anchor.closest('dialog') ?? document.body,
+    x: side === 'right' ? bounds.right + 4 : bounds.right,
+    y: side === 'right' ? bounds.top : bounds.bottom + 4,
+    side
   }
 }
 
@@ -90,4 +104,4 @@ const menuPosition = (
   }
 }
 export type { MenuItem, MenuChoice }
-export { menu, closeMenu, openMenu, items, copyItem, selectedText, menuPosition }
+export { menu, closeMenu, openMenu, openDropdown, items, copyItem, menuPosition }

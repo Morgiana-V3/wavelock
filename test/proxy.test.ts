@@ -14,9 +14,10 @@ import { gzipSync } from 'node:zlib'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { limit } from '@/config/limit'
-import { relay } from '@/main/module/relay'
+import { createEngine } from '@/main/module/engine'
+import { filterHeaders } from '@/main/module/relay'
 import { createCapture } from '@/main/module/capture'
-import { createPac, openProxy } from '@/main/module/proxy'
+import { createPac, openProxy, pickUpstream } from '@/main/module/proxy'
 import { createForm, parseForm, inferMode, type Action, type Rule } from '@/module/rule'
 
 const loopback = '127.0.0.1'
@@ -138,11 +139,11 @@ describe('按规则单独使用本机上游代理', () => {
       createRule('assets.dev.test', { kind: 'host', address: '192.0.2.23', via })
     ])
     const result = await send('http://assets.dev.test/path?id=3', undefined, {
-      cookie: 'private',
+      cookie: 'session',
       'proxy-authorization': 'private'
     })
     expect(result.body.toString()).toBe('ok')
-    expect(calls[0]).toEqual(['http://192.0.2.23:80/path?id=3', 'assets.dev.test', undefined, undefined])
+    expect(calls[0]).toEqual(['http://192.0.2.23:80/path?id=3', 'assets.dev.test', 'session', undefined])
     const { status, socket } = await tunnel('assets.dev.test:443')
     expect(status).toBe(200)
     expect(calls[1]).toEqual(['192.0.2.23:443', '192.0.2.23:443'])
@@ -177,6 +178,69 @@ describe('按规则单独使用本机上游代理', () => {
     expect((await send(origin + '/shared/file.js')).status).toBe(200)
     expect(capture.getRequests()).toHaveLength(0)
     expect((await tunnel('assets.test:443')).status).toBe(502)
+  })
+})
+
+describe('手机全部流量经过本机代理', () => {
+  it('未命中规则的请求转给电脑的上游代理并记录，命中规则和例外地址不经过它', async () => {
+    const calls: string[] = []
+    const viaServer = createServer((req, res) => {
+      calls.push(String(req.url))
+      res.end('via')
+    })
+    viaServer.on('connect', (req, socket) => {
+      calls.push(String(req.url))
+      socket.on('error', () => socket.destroy())
+      socket.end('HTTP/1.1 200 Connection Established\r\n\r\n')
+    })
+    const server = '127.0.0.1:' + (await listen(viaServer))
+    const { address, origin } = await upstream()
+    const capture = createCapture(vi.fn())
+    const rules = [createRule('api.test', { kind: 'host', address })]
+    let isAll = true
+    const proxy = await openProxy({
+      port: 0,
+      capture,
+      getRules: () => rules,
+      isRecordingAll: () => isAll,
+      pickUpstream: (host) => pickUpstream({ server, bypass: ['<local>', '*.skip.test'] }, host)
+    })
+    onTestFinished(() => proxy.close())
+    const open = (method: string, path: string) =>
+      new Promise<number>((resolve, reject) => {
+        const operation = request({ host: loopback, port: proxy.port, method, path, agent: false })
+        operation.on('response', (response) =>
+          response.resume().on('end', () => resolve(response.statusCode ?? 0))
+        )
+        operation.on('connect', (response, socket) => {
+          socket.destroy()
+          resolve(response.statusCode ?? 0)
+        })
+        operation.on('error', reject)
+        operation.end()
+      })
+    expect(await open('GET', 'http://other.test/a?b=1')).toBe(200)
+    expect(await open('CONNECT', 'secure.test:443')).toBe(200)
+    expect(calls).toEqual(['http://other.test:80/a?b=1', 'secure.test:443'])
+    expect(await open('GET', 'http://api.test/ok')).toBe(200)
+    expect(await open('GET', origin + '/local')).toBe(200)
+    expect(await open('GET', 'http://name.skip.test/')).toBe(502)
+    expect(calls).toHaveLength(2)
+    expect(capture.getRequests()).toHaveLength(5)
+    isAll = false
+    expect(await open('GET', 'http://other.test/quiet')).toBe(200)
+    expect(calls).toHaveLength(3)
+    expect(capture.getRequests()).toHaveLength(5)
+  })
+
+  it('例外规则与电脑系统代理的写法一致', () => {
+    const pick = (host: string) =>
+      pickUpstream({ server: 'p:1', bypass: ['<local>', '10.*', '*.corp.test', 'a.b.test'] }, host)
+    for (const host of ['localhost', '127.0.0.9', '[::1]', 'printer', '10.2.3.4', 'X.corp.test', 'a.b.test'])
+      expect(pick(host)).toBeUndefined()
+    for (const host of ['corp.test', 'a-b.test', 'aXb.test', '110.1.1.1', '[2001:db8::1]'])
+      expect(pick(host)).toBe('p:1')
+    expect(pickUpstream(undefined, 'x.test')).toBeUndefined()
   })
 })
 
@@ -288,7 +352,7 @@ describe('本机 HTTP 代理', () => {
     expect(capture.getDetail(gzip.id)?.responseBody).toContain('压缩响应')
     expect(capture.getDetail(gzip.id)?.responseBody).toContain('private-pwd')
   })
-  it('独立窗口在响应头到达后取消转发不会遗留异常', async () => {
+  it('响应头到达后取消转发不会遗留异常', async () => {
     const controller = new AbortController()
     const server = createServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'text/plain' })
@@ -296,14 +360,40 @@ describe('本机 HTTP 代理', () => {
       setTimeout(() => controller.abort(), 20)
     })
     const port = await listen(server)
-    const result = await relay.respond({
-      url: new URL('http://127.0.0.1:' + port + '/page'),
+    const engine = createEngine()
+    onTestFinished(engine.close)
+    const url = new URL('http://127.0.0.1:' + port + '/page')
+    const response = await engine.send(url, {
       method: 'GET',
       headers: {},
       body: Buffer.alloc(0),
-      signal: controller.signal
+      signal: controller.signal,
+      plan: engine.match({ url: url.href, method: 'GET', headers: {} })
     })
-    expect(result.status).toBe(503)
+    expect(response.statusCode).toBe(200)
+    await expect(
+      (async () => {
+        for await (const part of response) expect(String(part)).toBe('start')
+      })()
+    ).rejects.toThrow()
+  })
+  it('本地项目预览不传递凭据和跨来源字段，普通代理保留端到端字段', () => {
+    const fields = {
+      cookie: 'private',
+      authorization: 'private',
+      connection: 'x-hop',
+      'x-hop': '1',
+      'content-type': 'application/json',
+      'set-cookie': ['private']
+    }
+    expect(filterHeaders(fields, 'mappedRequest')).toEqual({ 'content-type': 'application/json' })
+    expect(filterHeaders(fields, 'mappedResponse')).not.toHaveProperty('set-cookie')
+    expect(filterHeaders(fields, 'pass')).toEqual({
+      cookie: 'private',
+      authorization: 'private',
+      'content-type': 'application/json',
+      'set-cookie': ['private']
+    })
   })
   it('拒绝递归、非代理请求与错误的代理端口，关闭后释放端口', async () => {
     const { proxy, send, setup } = await createContext()

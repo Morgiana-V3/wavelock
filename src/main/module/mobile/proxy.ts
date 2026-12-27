@@ -57,7 +57,7 @@ const openLan = async (
               origin +
               '/proxy.pac</code><p>不支持自动配置时，手动代理填写 ' +
               origin.slice(7) +
-              '</p><p>手动模式仅选定站点可用。结束后关闭代理并移除测试证书。</p><a href="/ca.cer">下载调试根证书</a>'
+              '</p><p>改用手动代理时，只能打开 HTTPS 范围里的站点。用完请关闭代理并移除证书。</p><a href="/ca.cer">下载调试根证书</a>'
           )
         return
       }

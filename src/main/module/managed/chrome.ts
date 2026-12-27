@@ -5,13 +5,13 @@ import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { problem } from '@/main/lib/result'
 
-type Channel = 'auto' | 'chrome' | 'edge'
+type Channel = 'auto' | 'chrome' | 'edge' | 'external'
 
 const candidates = (channel: Channel) => {
   const env = process.env
   const list: { channel: 'chrome' | 'edge'; path: string }[] = []
   const add = (kind: 'chrome' | 'edge', ...paths: (string | undefined)[]) => {
-    if (channel !== 'auto' && channel !== kind) return
+    if (channel !== 'auto' && channel !== 'external' && channel !== kind) return
     for (const path of paths) if (path) list.push({ channel: kind, path })
   }
   if (process.platform === 'win32') {
@@ -37,7 +37,7 @@ const candidates = (channel: Channel) => {
 /** WAVELOCK_BROWSER 可指定其他 Chromium 内核浏览器的可执行文件。 */
 const findBrowser = (channel: Channel) => {
   const custom = process.env.WAVELOCK_BROWSER
-  if (custom && channel === 'auto') {
+  if (custom && (channel === 'auto' || channel === 'external')) {
     if (!existsSync(custom)) throw problem('NO_BROWSER', 'WAVELOCK_BROWSER 指向的浏览器不存在。')
     return { channel: 'custom' as const, path: custom }
   }
@@ -58,6 +58,7 @@ type Launch = {
   path: string
   profileDir: string
   proxyPort?: number
+  pacUrl?: string
   bypass: string[]
   width: number
   height: number
@@ -86,7 +87,9 @@ const launchBrowser = (options: Launch) => {
     '--disable-background-timer-throttling',
     '--window-size=' + options.width + ',' + options.height
   ]
-  if (options.proxyPort) {
+  if (options.pacUrl) {
+    args.push('--proxy-pac-url=' + options.pacUrl)
+  } else if (options.proxyPort) {
     args.push('--proxy-server=http://127.0.0.1:' + options.proxyPort)
     // Chrome 默认让 localhost 直连，<-loopback> 让本机地址也走当前代理规则。
     const bypass = options.bypass.includes('<local>') ? options.bypass : [...options.bypass, '<-loopback>']
@@ -101,7 +104,7 @@ const launchBrowser = (options: Launch) => {
   const output = child.stdio[4] as Readable | null
   if (!input || !output) {
     child.kill()
-    throw problem('LAUNCH_FAILED', '浏览器调试管道未建立。')
+    throw problem('LAUNCH_FAILED', '无法连接刚启动的浏览器，请重试。')
   }
   return { child, input, output, args }
 }

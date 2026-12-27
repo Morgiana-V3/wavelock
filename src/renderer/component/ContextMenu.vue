@@ -128,7 +128,7 @@ watch(menu, async (state, _, cleanup) => {
   const first = panelAt(0)
   if (first) {
     first.scrollTop = 0
-    position(first, state.x, state.y)
+    position(first, state.side === 'below' ? state.x - first.offsetWidth : state.x, state.y)
   }
 })
 const submenu = async (index: number, focus = false) => {
@@ -235,7 +235,11 @@ const onKey = (event: KeyboardEvent) => {
   }
 }
 const outside = (event: Event) => {
-  if (menu.value && event.target instanceof Node && !layer.value?.contains(event.target)) closeMenu()
+  const state = menu.value
+  if (!state || !(event.target instanceof Node) || layer.value?.contains(event.target)) return
+  // 点在展开按钮上时交给按钮自己收起，否则会先关闭又立刻重新打开。
+  if (state.side && state.anchor.contains(event.target)) return
+  closeMenu()
 }
 onMounted(() => {
   const options = { capture: true, signal: events.signal }
@@ -274,14 +278,13 @@ onBeforeUnmount(() => {
     max-width: min(320px, calc(100vw - 12px));
     max-height: calc(100vh - 12px);
     overflow: auto;
-    background: var(--paper);
+    background: var(--elevated);
     border: var(--border);
-    border-radius: 12px;
+    border-radius: 8px;
     padding: 5px;
-    box-shadow:
-      0 6px 26px #00000014,
-      0 2px 5px #00000008;
+    box-shadow: var(--menu-shadow);
     user-select: none;
+    animation: menu-in var(--speed) var(--ease);
   }
   .separator {
     height: 1px;
@@ -296,7 +299,7 @@ onBeforeUnmount(() => {
     min-height: 31px;
     white-space: nowrap;
     padding: 5px 9px;
-    border-radius: 7px;
+    border-radius: 6px;
     font: 13px/20px var(--body);
     color: var(--ink);
     text-align: left;
@@ -335,6 +338,13 @@ onBeforeUnmount(() => {
   }
   .shortcut {
     font: 11px/18px var(--body);
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
   }
 }
 </style>

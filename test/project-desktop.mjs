@@ -71,6 +71,7 @@ const testProject = async () => {
     })
     const main = await app.firstWindow()
     main.setDefaultTimeout(16000)
+    await main.emulateMedia({ reducedMotion: 'reduce' })
     const errors = []
     main.on('pageerror', (e) => errors.push(e.message))
     const button = (name) => main.getByRole('button', { name, exact: true })
@@ -78,7 +79,7 @@ const testProject = async () => {
     const shot = async (name) =>
       main.screenshot({ path: join(output, name + '.png'), scale: 'css', animations: 'disabled' })
     const toggle = main.getByRole('switch', { name: '允许 HTTPS' })
-    const address = main.getByLabel('HTTPS 调试站点')
+    const address = main.getByLabel('HTTPS 站点', { exact: true })
     const waitForActive = () => main.getByRole('switch', { name: '允许 HTTPS', checked: true }).waitFor()
     await button('代理规则').waitFor()
     await button('代理设置').click()
@@ -121,7 +122,9 @@ const testProject = async () => {
     )
     await button('HTTPS 范围').click()
     const siteAddress = 'https://api.wavelock.example:8443'
-    await main.getByLabel('HTTPS 调试站点').fill('localhost:' + first.proxy.port + '\n' + siteAddress)
+    await main
+      .getByLabel('HTTPS 站点', { exact: true })
+      .fill('localhost:' + first.proxy.port + '\n' + siteAddress)
     await button('应用范围').click()
     await main.getByRole('dialog').getByRole('alert').filter({ hasText: '项目端口与代理端口相同' }).waitFor()
     assert.equal(await button('安装并继续').count(), 0)
@@ -130,7 +133,7 @@ const testProject = async () => {
     await main.keyboard.press('Escape')
     await main.getByRole('dialog').waitFor({ state: 'detached' })
     await button('HTTPS 范围').click()
-    const list = main.getByLabel('HTTPS 调试站点')
+    const list = main.getByLabel('HTTPS 站点', { exact: true })
     await list.fill((await list.inputValue()) + '\n' + siteAddress)
     await button('填入自检站点').click()
     await button('应用范围').click()
@@ -142,7 +145,7 @@ const testProject = async () => {
     assert(extended.https.activeSites.includes(siteAddress))
     assert.equal(extended.https.startedAt, first.https.startedAt)
     await button('HTTPS 范围').click()
-    await main.getByLabel('HTTPS 调试站点').fill(origin + '/app?token=private#section')
+    await main.getByLabel('HTTPS 站点', { exact: true }).fill(origin + '/app?token=private#section')
     await button('应用范围').click()
     await main.getByRole('dialog').waitFor({ state: 'detached' })
     assert.deepEqual((await snapshot()).https.activeSites, first.https.activeSites)

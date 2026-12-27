@@ -18,7 +18,7 @@ const scope = computed(() => {
   const sites = followRules.value ? [...new Set([...manual.sites, ...ruleSites.value])] : manual.sites
   const error =
     sites.length > httpsLimit.sites
-      ? `已选 ${sites.length} 个站点，超过 ${httpsLimit.sites} 个。请关闭跟随，手动选择需要的站点。`
+      ? `已选 ${sites.length} 个站点，超过 ${httpsLimit.sites} 个。请取消「跟随代理规则」，手动选择需要的站点。`
       : manual.error
   return { ...manual, sites, error, manualSites: manual.sites }
 })

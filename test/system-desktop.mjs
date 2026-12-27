@@ -71,7 +71,6 @@ const exercise = async ({ initial, output, expectedCount, isRealProfile = false 
       activeId: first,
       port: localPort,
       isRecordingAll: false,
-      recent: [],
       profiles: [
         {
           id: first,
@@ -98,6 +97,7 @@ const exercise = async ({ initial, output, expectedCount, isRealProfile = false 
     })
     const main = await app.firstWindow()
     main.setDefaultTimeout(17000)
+    await main.emulateMedia({ reducedMotion: 'reduce' })
     const errors = []
     main.on('pageerror', (e) => errors.push(e.message))
     const action = (name) => main.getByRole('button', { name, exact: true })
@@ -124,14 +124,15 @@ const exercise = async ({ initial, output, expectedCount, isRealProfile = false 
       )
     await system.waitFor()
     assert.equal((await snapshot()).activeId, settings.activeId)
-    assert.deepEqual((await snapshot()).rules, current.rules)
+    // 界面规则还带有原文位置，只核对迁移前填写的内容。
+    assert.partialDeepStrictEqual((await snapshot()).rules, current.rules)
     assert.equal(await system.getAttribute('aria-checked'), 'false')
     await shot('system-home')
     const row = main.locator('.rule-item')
     assert.equal(await row.count(), current.rules.length)
     await row.first().getByRole('button', { name: '编辑', exact: true }).click()
     assert.equal(await main.getByLabel('排除路径').inputValue(), current.rules[0].action.exclude)
-    assert(await main.getByRole('checkbox', { name: /本地服务使用/ }).isChecked())
+    assert(await main.getByRole('checkbox', { name: /允许回退到 HTTP/ }).isChecked())
     await shot('system-local-rule')
     await action('保存规则').click()
     await main.getByRole('dialog').waitFor({ state: 'detached' })
@@ -148,7 +149,9 @@ const exercise = async ({ initial, output, expectedCount, isRealProfile = false 
     await main.getByRole('dialog').waitFor({ state: 'detached' })
     // 使用随机端口，不触碰用户当前的监听地址。
     await action('代理设置').click()
-    await action('自动选端口并启动').click()
+    await action('随机换一个端口').click()
+    await action('保存端口').click()
+    await action('启动代理').click()
     await action('停止代理').waitFor()
     await action('停止代理').click()
     await action('启动代理').waitFor()
@@ -216,9 +219,7 @@ const exercise = async ({ initial, output, expectedCount, isRealProfile = false 
     await main.getByRole('switch', { name: '系统代理', checked: false }).waitFor()
     assert.equal(await readFile(file, 'utf8'), previous)
     assert((await snapshot()).proxy.isRunning)
-    await action('接入方式').click()
-    await action('开启系统代理').click()
-    await main.getByRole('dialog').waitFor({ state: 'detached' })
+    await system.click()
     await main.getByRole('switch', { name: '系统代理', checked: true }).waitFor()
     await action('停止代理').click()
     await action('启动代理').waitFor()

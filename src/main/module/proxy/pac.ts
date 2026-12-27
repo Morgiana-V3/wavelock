@@ -20,6 +20,21 @@ const defaultRoute = (manual?: ManualRoute) => {
 `
 }
 
+/** 与 PAC 里的 originalProxy 使用同一套例外规则，供本机代理转发未命中规则的请求。 */
+const pickUpstream = (manual: ManualRoute | undefined, hostname: string) => {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!manual || host === 'localhost' || host === '::1' || host.startsWith('127.')) return undefined
+  const isBypassed = manual.bypass.some((item) => {
+    if (item === '<local>') return !host.includes('.') && !host.includes(':')
+    const pattern = item
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replaceAll('*', '.*')
+      .replaceAll('?', '.')
+    return new RegExp('^' + pattern + '$').test(host)
+  })
+  return isBypassed ? undefined : manual.server
+}
+
 /** 浏览器可能只提供 HTTPS 主机名。先按域名选路，具体路径到达代理后再匹配。 */
 const createPac = (port: number, rules: Rule[], sites: string[] = [], manual?: ManualRoute) => {
   const names = new Map<string, Set<string>>()
@@ -63,4 +78,4 @@ const createPac = (port: number, rules: Rule[], sites: string[] = [], manual?: M
 }
 
 export type { ManualRoute }
-export { createPac }
+export { createPac, pickUpstream }

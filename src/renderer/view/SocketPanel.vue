@@ -487,7 +487,7 @@ onUnmounted(() => {
   select,
   textarea {
     border: var(--border);
-    border-radius: 8px;
+    border-radius: 6px;
     background: var(--paper);
     padding: 6px 9px;
     color: var(--ink);
@@ -502,7 +502,7 @@ onUnmounted(() => {
   button {
     padding: 0 8px;
     min-height: 30px;
-    border-radius: 7px;
+    border-radius: 6px;
     white-space: nowrap;
     color: var(--ink);
   }
@@ -561,10 +561,9 @@ onUnmounted(() => {
     max-height: 18vh;
     overflow: auto;
     background: var(--rail);
-    border-radius: 8px;
+    border-radius: 6px;
     padding: 10px;
     margin-top: 4px;
-    user-select: text;
   }
   textarea {
     width: 100%;
@@ -575,11 +574,12 @@ onUnmounted(() => {
     margin-bottom: 7px;
   }
   .post {
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--primary);
+    color: var(--primary-ink);
     padding: 0 12px;
     &:hover:enabled {
-      background: var(--text);
+      background: var(--primary-hover);
+      color: var(--primary-ink);
     }
   }
 }

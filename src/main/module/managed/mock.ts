@@ -62,7 +62,14 @@ const toRegex = (pattern: string) =>
 const header = (headers: Record<string, string>, name: string) =>
   Object.entries(headers).find(([key]) => key.toLowerCase() === name)?.[1]
 
-const createMocks = (onChange: () => void) => {
+/** 只设置了延迟，没有指定要返回的内容。 */
+const isDelayOnly = (mock: Mock) =>
+  !!mock.delayMs &&
+  !mock.failure &&
+  [mock.status, mock.json, mock.body, mock.contentType, mock.headers].every((item) => item === undefined)
+
+/** canDelayReal：只设置延迟时，等待后继续请求真实接口，而不是返回空响应。 */
+const createMocks = (onChange: () => void, options: { canDelayReal?: boolean } = {}) => {
   let mocks: Mock[] = []
   const matchers = new Map<string, RegExp>()
   const timers = new Map<string, NodeJS.Timeout>()
@@ -152,9 +159,10 @@ const createMocks = (onChange: () => void) => {
     const { requestId, request } = paused
     const mock = match(request.url, request.method)
     if (!mock) return send('Fetch.continueRequest', { requestId })
+    const isReal = options.canDelayReal && isDelayOnly(mock)
     const preflight = request.method === 'OPTIONS' && header(request.headers, 'access-control-request-method')
     if (preflight) {
-      if (mock.method === 'OPTIONS') return send('Fetch.continueRequest', { requestId })
+      if (isReal || mock.method === 'OPTIONS') return send('Fetch.continueRequest', { requestId })
       const origin = header(request.headers, 'origin') ?? '*'
       return send('Fetch.fulfillRequest', {
         requestId,
@@ -178,6 +186,7 @@ const createMocks = (onChange: () => void) => {
     else onChange()
     const wait = mock.delayMs ?? (mock.failure === 'timedOut' ? 30_000 : 0)
     if (wait) await delay(wait)
+    if (isReal) return send('Fetch.continueRequest', { requestId })
     if (mock.failure) return send('Fetch.failRequest', { requestId, errorReason: failures[mock.failure] })
     return send('Fetch.fulfillRequest', { requestId, ...respond(mock, request) })
   }
@@ -197,4 +206,4 @@ const createMocks = (onChange: () => void) => {
 }
 
 export type { Mock, MockInput, Failure, Paused }
-export { createMocks, failures, toPattern, toRegex }
+export { createMocks, isDelayOnly, failures, toPattern, toRegex }

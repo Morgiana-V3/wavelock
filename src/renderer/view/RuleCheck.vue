@@ -2,7 +2,7 @@
   <Dialog
     class="view--rule-check"
     title="检查网址"
-    hint="按网址和方法预览，不发请求。请求头等条件以真实请求为准。"
+    hint="只按网址和方法预览，不会发出请求。涉及请求头等条件时，以真实请求为准。"
     is-wide
     @close="emit('close')"
   >
@@ -44,7 +44,7 @@
           v-if="isTunnel"
           class="note"
         >
-          该站点尚未解密。以下为开启 HTTPS 后的匹配预览。
+          这个站点还没有解密。以下是开启 HTTPS 后的匹配结果。
         </p>
         <p
           v-if="failure"
@@ -89,11 +89,11 @@
     <template #footer>
       <div class="actions">
         <button
-          v-if="url?.protocol === 'https:' && !isDemo && !workbench.isInspecting(url.origin)"
+          v-if="url?.protocol === 'https:' && !workbench.isInspecting(url.origin)"
           class="open-btn"
           @click="configure"
         >
-          配置 HTTPS 调试
+          设置 HTTPS 范围
         </button>
         <button
           class="cancel-btn"
@@ -126,7 +126,6 @@ const value = ref(request?.url ?? sample?.url.href ?? '')
 const hits = shallowRef<NativeHit[]>([])
 const failure = ref('')
 const checking = ref(false)
-const isDemo = computed(() => sample?.isDemo && url.value?.origin === sample.url.origin)
 const url = computed(() => {
   const input = value.value.trim()
   if (!input) return
@@ -223,7 +222,7 @@ const { openSites } = useHttps()
     padding: 14px 16px;
     margin-top: 10px;
     border: var(--hairline);
-    border-radius: 12px;
+    border-radius: 8px;
     overflow-wrap: anywhere;
   }
   .head {

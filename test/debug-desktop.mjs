@@ -89,10 +89,11 @@ try {
   await page.getByText('响应尾部字段', { exact: false }).first().waitFor()
   await page.getByText('mock-tail-42', { exact: true }).waitFor()
   await click('手机调试')
-  await click('手机系统代理')
+  await page.locator('.proxy-more').click()
+  await page.getByRole('menuitem', { name: 'Wi-Fi 代理' }).click()
   await page.getByText('开始配对').waitFor()
-  await click('页面调试')
-  await page.getByLabel(/在本地开发页启用/).waitFor()
+  await click('元素检查')
+  await page.getByLabel(/在规则里给本机页面加上/).waitFor()
   const port = await page.evaluate(async (backend) => {
     const api = window.wavelock
     const state = (await api.snapshot()).data
@@ -114,13 +115,6 @@ try {
     await browser.loadURL('http://debug.test/page')
     return browser.id
   }, port)
-  await page.getByText('page ready', { exact: true }).waitFor()
-  await page.getByText(/"event":"loaded"/).waitFor()
-  await page.getByText(/private-example/).waitFor()
-  assert.equal(seen, 'desktop')
-  await click('清空日志')
-  await page.getByText('page ready', { exact: true }).waitFor({ state: 'detached' })
-  await click('元素')
   await page.getByRole('button', { name: /<button>/ }).click()
   const browser = app.windows().find((item) => item.url() === 'http://debug.test/page')
   await browser.waitForFunction(() => document.querySelector('div[style*="pointer-events"]'), undefined, {
@@ -133,6 +127,7 @@ try {
   const opened = app.waitForEvent('window', { timeout: 7500 })
   await click('打开 Weinre')
   const inspector = await opened
+  assert.equal(seen, 'desktop')
   inspector.on('pageerror', (err) => console.error('weinre', err.message))
   await inspector.waitForURL(/\/client\/#/, { timeout: 6000 })
   await inspector
@@ -143,6 +138,10 @@ try {
     })
   await inspector.close()
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.destroy(), windowId)
+  await click('关闭弹窗')
+  await click('控制台')
+  await page.getByText('page ready', { exact: true }).waitFor()
+  await page.getByText(/event: "loaded", token: "private-example"/).waitFor()
   await page.evaluate(() => window.wavelock.run({ kind: 'stopProxy' }))
   const afterSwitch = await page.evaluate(async () => {
     const api = window.wavelock

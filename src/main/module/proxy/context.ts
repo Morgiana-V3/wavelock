@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import type { RuleEngine } from '@/main/module/engine'
 import { inspectRequest, type Matched } from '@/main/module/engine/inspect'
 import type { Capture } from '@/main/module/capture'
-import { relay } from '@/main/module/relay'
+import { filterHeaders } from '@/main/module/relay'
 import { changeOrigin } from '@/tool/address'
 import type { Rule } from '@/module/rule'
 import { routeFor } from '@/main/module/engine/connection'
@@ -16,6 +16,8 @@ type Context = {
   breaks?: import('../debug/break').Breaks
   getDirectory?: () => string | undefined
   phone?: boolean
+  /** 请求是否来自 USB 手机的专用入口 */
+  isPhone?: (request: IncomingMessage) => boolean
   port: number
   capture: Capture
   engine: RuleEngine
@@ -24,9 +26,14 @@ type Context = {
   isRecordingAll: () => boolean
   project?: { site: URL; target: URL }
   getSystemPac?: (path: string) => string | undefined
+  getBrowserPac?: (path: string) => string | undefined
+  /** 没有命中转发或代理规则时使用的上游代理，返回空值表示直连 */
+  pickUpstream?: (hostname: string) => string | undefined
   getHttpsSites?: () => string[]
   findEdit?: (url: URL, method: string) => ResponseEdit | undefined
 }
+
+type Routed = Matched & Pick<Context, 'pickUpstream'>
 
 /** 代理只接受标准的绝对网址，直接访问监听端口不会进入转发。 */
 const parseRequest = (request: IncomingMessage, isUpgrade = false) => {
@@ -47,7 +54,7 @@ const parseRequest = (request: IncomingMessage, isUpgrade = false) => {
 /** 只有内置的本地 HTTPS 预览入口需要兜底目标。代理请求保留来源，按同一份命中结果转发。 */
 const resolveRequest = async (context: Context, request: IncomingMessage, url: URL, body?: string) => {
   if (context.syncRules) await context.syncRules()
-  const plan = await inspectRequest(
+  const matched = await inspectRequest(
     context.engine,
     context.getRules(),
     url,
@@ -57,16 +64,19 @@ const resolveRequest = async (context: Context, request: IncomingMessage, url: U
     body,
     context.getDirectory?.()
   )
+  // 规则里的上游 PAC 可能明确要求直连，此时不再套用默认上游。
+  const hasPac = matched.hits.some((hit) => hit.name === 'pac')
+  const plan = { ...matched, pickUpstream: hasPac ? undefined : context.pickUpstream }
   const project = plan.mapped ? undefined : context.project
   const target = project ? changeOrigin(url, project.target.origin) : url
-  const headers = relay.filterHeaders(request.headers, project ? 'mappedRequest' : 'pass')
+  const headers = filterHeaders(request.headers, project ? 'mappedRequest' : 'pass')
   if (project && headers.origin === url.origin) headers.origin = target.origin
   if (request.headers.upgrade && request.headers['sec-websocket-protocol'])
     headers['sec-websocket-protocol'] = request.headers['sec-websocket-protocol']
   return { plan, target, headers, project, isMapped: Boolean(project) }
 }
 
-const isLoop = (url: URL, plan: Matched, port: number) => {
+const isLoop = (url: URL, plan: Routed, port: number) => {
   const local = (name: string, value: number) =>
     value === port && ['127.0.0.1', 'localhost', '0.0.0.0', '[::1]', '[::ffff:7f00:1]'].includes(name)
   const route = routeFor(url, plan)
@@ -85,6 +95,7 @@ const begin = (context: Context, request: IncomingMessage, url: URL, plan: Match
     style: rowStyle(plan),
     url,
     source: context.phone ? 'phone' : 'proxy',
+    isPhone: context.isPhone?.(request),
     method: request.method ?? 'GET',
     type: request.headers['sec-fetch-dest'] ?? '',
     headers: getFields(request.headers)

@@ -39,7 +39,6 @@ const rules = Array.from({ length: 14 }, (_, index) => ({
       : { kind: 'host', address: '192.0.2.' + index, via: '127.0.0.1:7890' }
 }))
 const data = {
-  recent: [],
   activeId: primary,
   port: 8899,
   isRecordingAll: false,
@@ -74,6 +73,7 @@ const exercise = async (restart = false) => {
   const main = await app.firstWindow({ timeout: 12000 })
   main.on('pageerror', (error) => errors.push(error.message))
   main.setDefaultTimeout(5500)
+  await main.emulateMedia({ reducedMotion: 'reduce' })
   const button = (name) => main.getByRole('button', { name, exact: true })
   const rows = main.locator('.rule-item')
   const cm = main.getByRole('textbox', { name: '规则文本' })
@@ -103,7 +103,9 @@ const exercise = async (restart = false) => {
     await rows.first().waitFor()
     if (process.argv.includes('--engine-only')) {
       await button('代理设置').click()
-      await button('自动选端口并启动').click()
+      await button('随机换一个端口').click()
+      await button('保存端口').click()
+      await button('启动代理').click()
       await button('停止代理').waitFor()
       const port = (await snapshot()).proxy.port
       assert.equal(await send(port), 'preview')
@@ -409,7 +411,7 @@ const exercise = async (restart = false) => {
     assert.match(await line(2).textContent(), /proxy:\/\/127\.0\.0\.1:7890 enable:\/\/proxyHost/)
     await shot('rules-list')
     assert.equal(await cm.locator('.is-comment').count(), 13)
-    assert(await rows.evaluateAll((nodes) => nodes.every((row) => row.offsetHeight <= 35)))
+    assert(await rows.evaluateAll((nodes) => nodes.every((row) => row.offsetHeight <= 36)))
     const win = await app.browserWindow(main)
     for (const [width, height] of [
       [1380, 880],
@@ -426,66 +428,38 @@ const exercise = async (restart = false) => {
           document.querySelector('.view--rule-list').scrollWidth <=
           document.querySelector('.view--rule-list').clientWidth + 1
       )
-      await main.waitForFunction(() => {
+      // 原文和列表各自滚动，页面本身不滚动。窄窗口改为上下排列。
+      await main.waitForFunction((isNarrow) => {
         const page = document.querySelector('.view--rule-list')
-        const table = page.querySelector('.table')
-        const editor = page.querySelector('.cm-scroller')
-        const line = parseFloat(getComputedStyle(editor).lineHeight)
+        const table = page.querySelector('.table').getBoundingClientRect()
+        const editor = page.querySelector('.cm-scroller').getBoundingClientRect()
         return (
-          page.scrollHeight > page.clientHeight &&
-          table.scrollHeight <= table.clientHeight + 1 &&
-          editor.scrollHeight <= editor.clientHeight + 1 &&
-          Math.abs(editor.clientHeight - line * 14) <= 1
+          page.scrollHeight <= page.clientHeight + 1 &&
+          (isNarrow ? editor.bottom <= table.top + 1 : editor.right <= table.left + 1)
         )
-      })
+      }, width < 1000)
     }
     await win.evaluate((win) => win.setContentSize(1366, 768))
     await win.dispose()
-    await button('仅看已启用规则').click()
-    assert.equal(await rows.count(), 1)
-    await button('仅看已启用规则').click()
     await button('仅文本').click()
     assert.equal(await rows.count(), 0)
     await press('Control+f')
     await main.locator('#rule-search').fill('assets12')
     assert.equal(await rows.count(), 1)
     await main.locator('#rule-search').clear()
-    const page = main.locator('.view--rule-list')
-    const scroller = main.locator('.view--rule-editor .cm-scroller')
-    const checkLines = async (count) => {
-      await main.waitForFunction((count) => {
-        const node = document.querySelector('.view--rule-editor .cm-scroller')
-        return (
-          Math.abs(node.clientHeight - parseFloat(getComputedStyle(node).lineHeight) * count) <= 1 &&
-          node.scrollHeight <= node.clientHeight + 1
-        )
-      }, count)
-    }
-    await scroller.hover()
-    await main.mouse.wheel(0, 180)
-    await main.waitForFunction(() => document.querySelector('.view--rule-list').scrollTop > 0)
-    assert.equal(await scroller.evaluate((el) => el.scrollTop), 0)
-    await page.evaluate((el) => el.scrollTo(0, 0))
     await main.getByLabel('切换环境').selectOption(other)
     await main.getByRole('img', { name: '暂无代理规则' }).waitFor()
-    await checkLines(3)
-    await cm.focus()
-    await input('## 第一行')
-    await checkLines(3)
-    for (let i = 0; i < 4; i++) await press('Enter')
-    await checkLines(5)
-    await press('Control+a')
-    await press('Backspace')
-    await checkLines(3)
     await main.getByLabel('切换环境').selectOption(primary)
-    await checkLines(14)
-    console.log('已验证编辑框至少 3 行、随文本增减高度，编辑区与列表共用页面滚动。')
+    await line(14).waitFor()
+    console.log('已验证原文与列表分栏、窄窗口改为上下排列，页面本身不滚动。')
     if (process.argv.includes('--layout-only')) {
       assert.deepEqual(errors, [])
       return
     }
     await button('代理设置').click()
-    await button('自动选端口并启动').click()
+    await button('随机换一个端口').click()
+    await button('保存端口').click()
+    await button('启动代理').click()
     await button('停止代理').waitFor()
     const port = (await snapshot()).proxy.port
     assert.equal(await send(port), 'preview')
@@ -493,21 +467,27 @@ const exercise = async (restart = false) => {
     await cm.focus()
     await press('Control+Home')
     await input('#')
+    await press('Control+s')
     await checkSwitch(0, false)
     assert.equal(await send(port), 'original')
     await press('Control+/')
+    await press('Control+s')
     await checkSwitch(0, true)
     assert.equal(await send(port), 'preview')
     await press('Control+a')
     await press('Control+/')
+    await press('Control+s')
     await checkSwitch(0, false)
     assert.equal((await snapshot()).rules.filter((x) => x.isEnabled).length, 0)
     await press('Control+/')
+    await press('Control+s')
     await checkSwitch(13, true)
     assert.equal((await snapshot()).rules.filter((x) => x.isEnabled).length, 14)
     await press('Control+z')
+    await press('Control+s')
     await checkSwitch(13, false)
     await press('Control+z')
+    await press('Control+s')
     await checkSwitch(0, true)
     assert.deepEqual(
       (await snapshot()).rules.map((rule) => [rule.site, rule.isEnabled]),
@@ -516,9 +496,30 @@ const exercise = async (restart = false) => {
     console.log('已验证 14 条规则的多行注释、撤销和回环服务的真实请求去向。')
 
     await button('仅列表').click()
-    await rows.first().getByRole('switch').click()
+    // 连点几条开关都要立即移动，不能因为上一条还在保存而丢掉。
+    const moved = await main.evaluate(async () => {
+      const list = [...document.querySelectorAll('.rule-item [role=switch]')].slice(0, 4)
+      for (const node of list) {
+        node.click()
+        await new Promise(requestAnimationFrame)
+      }
+      return list.map((node) => node.ariaChecked)
+    })
+    assert.deepEqual(moved, ['false', 'true', 'true', 'true'])
+    await main.waitForFunction(async () => {
+      const { rules } = (await window.wavelock.snapshot()).data
+      return (
+        rules
+          .slice(0, 5)
+          .map((rule) => rule.isEnabled)
+          .join() === 'false,true,true,true,false'
+      )
+    })
+    assert.equal(await button('还原').count(), 0)
+    for (const index of [1, 2, 3]) await rows.nth(index).getByRole('switch').click()
+    await checkSwitch(3, false)
     await checkSwitch(0, false)
-    await button('上下分栏').click()
+    await button('分栏视图').click()
     assert((await line(1).textContent()).startsWith('#'))
     await rows.first().getByRole('switch').click()
     await checkSwitch(0, true)

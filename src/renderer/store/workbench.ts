@@ -1,11 +1,12 @@
-/** 工作台只在主动进入独立窗口时切换到网络请求，启停服务始终留在原页。 */
+/** 工作台的共享状态与操作队列。启停服务和修改设置都留在原页。 */
 import { computed, ref, shallowRef } from 'vue'
 import type { ExportKind } from '@/module/export'
 import type { HttpsCommand } from '@/module/https'
 import type { Command, Snapshot, Update } from '@/module/workbench'
 import { toast } from '@/renderer/component/Toast'
+import { keepRows } from '@/renderer/tool/stable'
 
-type Tab = 'rules' | 'network'
+type Tab = 'rules' | 'network' | 'console' | 'browser' | 'mobile'
 const state = shallowRef<Snapshot>()
 const tab = ref<Tab>('rules')
 const exportKind = ref<ExportKind | null>(null)
@@ -15,20 +16,45 @@ const portError = ref('')
 const httpsError = ref('')
 const isSettingsOpen = ref(false)
 const isHttpsOpen = ref(false)
-const target = computed(() => state.value?.target)
 const requests = computed(() => state.value?.requests ?? [])
 const rules = computed(() => state.value?.rules ?? [])
+
+/** 简单开关点下去先在界面上生效。主进程确认前，收到的更新都要补上这些还没完成的选择。 */
+type Choice = (snapshot: Snapshot) => Snapshot
+const choices = new Set<Choice>()
+const choose = (command: Command): Choice | undefined => {
+  const current = state.value
+  if (!current) return
+  if (command.kind === 'pause') {
+    const isPaused = !current.isPaused
+    return (snapshot) => ({ ...snapshot, isPaused })
+  }
+  if (command.kind !== 'toggle') return
+  const rule = current.rules.find((item) => item.id === command.id)
+  if (!rule) return
+  const isEnabled = !rule.isEnabled
+  return (snapshot) => ({
+    ...snapshot,
+    rules: snapshot.rules.map((item) => (item.id === command.id ? { ...item, isEnabled } : item))
+  })
+}
+let actual: Snapshot | undefined
+const show = () => {
+  if (actual) state.value = [...choices].reduce((snapshot, choice) => choice(snapshot), actual)
+}
 
 const apply = (next: Update) => {
   if (next.notice && next.notice !== state.value?.notice) {
     toast(next.notice)
   }
-  state.value = {
+  actual = {
     ...next,
-    responseEdits: next.responseEdits ?? state.value?.responseEdits ?? [],
-    ruleText: next.ruleText === undefined ? (state.value?.ruleText ?? null) : next.ruleText,
-    rules: next.rules ?? state.value?.rules ?? []
+    requests: keepRows(actual?.requests ?? [], next.requests),
+    responseEdits: next.responseEdits ?? actual?.responseEdits ?? [],
+    ruleText: next.ruleText === undefined ? (actual?.ruleText ?? null) : next.ruleText,
+    rules: next.rules ?? actual?.rules ?? []
   }
+  show()
 }
 
 /** 先订阅再读取，避免重载期间漏掉完成事件。 */
@@ -44,7 +70,7 @@ const subscribe = () => {
       }
     })
     .catch(() => {
-      issue.value = '无法连接桌面进程，请重新启动。'
+      issue.value = 'WAVELOCK 没有响应，请重新启动。'
     })
   return unsubscribe
 }
@@ -54,6 +80,33 @@ type PrepareRules = (command: Command) => Promise<boolean>
 let prepareRules: PrepareRules | undefined
 const setRuleGuard = (guard?: PrepareRules) => {
   prepareRules = guard
+}
+
+/** 连续操作按顺序执行，不会因为上一项还没完成而被丢掉。重复提交同一操作时只执行一次。 */
+let queue: Promise<unknown> = Promise.resolve()
+let count = 0
+const waiting = new Set<string>()
+const enqueue = (command: Command, onError?: (message: string) => void) => {
+  const key = command.kind === 'toggle' ? undefined : JSON.stringify(command)
+  if (key && waiting.has(key)) return Promise.resolve(false)
+  if (key) waiting.add(key)
+  const choice = choose(command)
+  if (choice) {
+    choices.add(choice)
+    show()
+  }
+  count++
+  isBusy.value = true
+  const task = queue.then(() => execute(command, onError))
+  queue = task.finally(() => {
+    if (key) waiting.delete(key)
+    if (choice) {
+      choices.delete(choice)
+      show()
+    }
+    isBusy.value = --count > 0
+  })
+  return queue as Promise<boolean>
 }
 
 /** 执行用户操作，失败时保留当前页面与草稿。 */
@@ -79,8 +132,10 @@ const run = async (command: Command, onError?: (message: string) => void) => {
   ) {
     if (!(await prepareRules(command))) return false
   }
-  if (isBusy.value) return false
-  isBusy.value = true
+  return enqueue(command, onError)
+}
+
+const execute = async (command: Command, onError?: (message: string) => void) => {
   if (command.kind === 'https') httpsError.value = ''
   try {
     const result = await window.wavelock.run(command)
@@ -107,19 +162,13 @@ const run = async (command: Command, onError?: (message: string) => void) => {
       apply(updated.data)
     }
     if (['startProxy', 'configure'].includes(command.kind)) portError.value = ''
-    if (['start', 'demo'].includes(command.kind)) {
-      tab.value = 'network'
-    }
     return true
   } catch {
-    toast('无法连接桌面进程，请重试。')
+    toast('WAVELOCK 没有响应，请重试。')
     return false
-  } finally {
-    isBusy.value = false
   }
 }
 
-/** 代理、规则与独立窗口可单独使用。 */
 const selectTab = (value: Tab) => {
   tab.value = value
 }
@@ -141,7 +190,6 @@ export const workbench = {
   isHttpsOpen,
   runHttps,
   isInspecting,
-  target,
   requests,
   rules,
   subscribe,

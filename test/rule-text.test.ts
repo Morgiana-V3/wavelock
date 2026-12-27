@@ -148,7 +148,7 @@ describe('规则文本投影', () => {
     expect(await target()).toContain('8080')
     expect(service.getEffectiveRules()).toBe(service.getRules())
   })
-  it('读取上一版的纯文本环境，不重排、不丢失注释，保存时只更新格式标记', async () => {
+  it('读取上一版的纯文本环境，不重排、不丢失注释，保存时只更新格式标记并去掉停用的字段', async () => {
     const { start, path } = await fixture()
     const id = randomUUID()
     const text = '## 旧环境\n  app.test\t127.0.0.1:8080  # 开发\n# app.test enable://hide\n'
@@ -167,7 +167,8 @@ describe('规则文本投影', () => {
     expect(settings.getRules().map((rule) => rule.isEnabled)).toEqual([true, false])
     expect(await readFile(path, 'utf8')).toBe(stored)
     await settings.update({ kind: 'configure', port: 8899, isRecordingAll: false })
-    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ ...JSON.parse(stored), format: 'wavelock' })
+    const { recent: _, ...kept } = JSON.parse(stored)
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ ...kept, format: 'wavelock' })
     expect((await start()).ruleText).toBe(text)
   })
 

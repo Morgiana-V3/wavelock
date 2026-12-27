@@ -2,7 +2,7 @@
 import type { ServerResponse } from 'node:http'
 import type { Reply } from '@/main/module/engine'
 import { limit } from '@/config/limit'
-import { relay } from '@/main/module/relay'
+import { filterHeaders } from '@/main/module/relay'
 import type { Capture } from '@/main/module/capture'
 import { isJson, type ResponseEdit } from '@/module/response'
 import { replaceFields } from './fields'
@@ -35,7 +35,7 @@ const canEdit = (incoming: Reply) => {
 const sendResponse = async ({ incoming, response, capture, id, isMapped, edit }: Options) => {
   const status = incoming.statusCode ?? 502
   const type = incoming.headers['content-type']
-  const fields = relay.filterHeaders(incoming.headers, isMapped ? 'mappedResponse' : 'pass')
+  const fields = filterHeaders(incoming.headers, isMapped ? 'mappedResponse' : 'pass')
   if (isMapped) fields['cache-control'] = 'no-store'
   const plan =
     response.req.httpVersion === '1.1' && response.req.method !== 'HEAD' && ![204, 205, 304].includes(status)

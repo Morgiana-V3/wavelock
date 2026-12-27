@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "WAVELOCK",
   "version": "0.9.0",
-  "description": "为当前浏览器的普通窗口接入 WAVELOCK 本机代理，按规则和已选择的 HTTPS 调试站点接入。",
+  "description": "让当前浏览器经过 WAVELOCK 本机代理，只接入规则里的域名和 HTTPS 范围里的站点。",
   "permissions": ["proxy"],
   "icons": { "128": "logo.png" },
   "action": {
