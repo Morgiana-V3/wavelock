@@ -29,7 +29,7 @@ if (!isInstalled()) {
     ok = false
   }
   if (!ok) {
-    console.error('[wavelock] Electron 二进制安装失败，处理方式见 README.md「Electron uninstall」。')
+    console.error('[wavelock] Electron 二进制安装失败，处理方式见 docs/faq.md「Electron uninstall」。')
     process.exit(1)
   }
 }

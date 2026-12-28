@@ -73,6 +73,7 @@ const build = async () => {
   await pruneAssets('main/chunks')
   await cp(join(root, 'extension'), join(target, '浏览器扩展'), { recursive: true })
   await cp(join(root, 'README.md'), join(target, 'README.md'))
+  await cp(join(root, 'docs'), join(target, 'docs'), { recursive: true })
   await copyNotices(target)
   await buildLauncher()
   console.log('已生成', join(target, 'WAVELOCK.exe'))
