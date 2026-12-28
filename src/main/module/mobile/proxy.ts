@@ -1,4 +1,4 @@
-/** 仅为已扫码的单台设备开启临时 LAN 代理。HTTPS 限定为桌面已经启用的站点。 */
+/** 仅为已扫码的单台设备开启 LAN 代理，直到用户停止或本机代理关闭。HTTPS 限定为桌面已经启用的站点。 */
 import { createServer, type Server } from 'node:http'
 import type { Server as SecureServer } from 'node:https'
 import { once } from 'node:events'
@@ -132,8 +132,6 @@ const openLan = async (
     if (probe) secureUrl = `https://${address}:${await listen(probe.secure, 0)}/`
     origin = 'http://' + address + ':' + port
     await pair.generate(origin)
-    const timer = setTimeout(close, 60 * 60 * 1000)
-    server.once('close', () => clearTimeout(timer))
     server.on('error', close)
     return {
       close,

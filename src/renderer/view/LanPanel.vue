@@ -61,7 +61,7 @@
     <template v-else>
       <p class="status">
         <span class="dot" />
-        手机已连接，按手机上的步骤完成设置。一小时后自动断开。
+        手机已连接，按手机上的步骤完成设置。
       </p>
       <dl class="info-list">
         <dt>自动代理地址</dt>
