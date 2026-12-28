@@ -107,7 +107,7 @@ const START_PAGE_HTML = `<!doctype html>
 <body>
   <main class="card">
     <h1>WAVELOCK 调试浏览器</h1>
-    <p class="sub">在上方地址栏输入本地地址或测试网址，请求会出现在「网络请求」里。</p>
+    <p class="sub">在上方地址栏输入本地地址或测试网址，请求会出现在「网络抓取」里。</p>
     <div class="chips">
       <span class="chip">自动使用当前规则</span>
       <span class="chip">可以分离成单独的窗口</span>
@@ -170,7 +170,12 @@ const createEmbeddedBrowser = async (options: EmbeddedLaunchOptions) => {
   let embeddedVisible = false
   let embeddedBounds: Bounds = { x: 0, y: 0, width: options.width || 1280, height: options.height || 860 }
   let detachedVisible = false
-  let detachedBounds: Bounds = { x: 0, y: 76, width: options.width || 1280, height: (options.height || 860) - 76 }
+  let detachedBounds: Bounds = {
+    x: 0,
+    y: 76,
+    width: options.width || 1280,
+    height: (options.height || 860) - 76
+  }
   let mountedHost: BrowserWindow | undefined
   let mountedView: WebContentsView | undefined
 
@@ -688,7 +693,9 @@ const createEmbeddedBrowser = async (options: EmbeddedLaunchOptions) => {
           return { windowId: 1 } as T
         case 'Browser.getWindowBounds': {
           const b = docked ? embeddedBounds : detachedBounds
-          return { bounds: { left: b.x, top: b.y, width: b.width, height: b.height, windowState: 'normal' } } as T
+          return {
+            bounds: { left: b.x, top: b.y, width: b.width, height: b.height, windowState: 'normal' }
+          } as T
         }
         case 'Browser.setWindowBounds':
           return {} as T

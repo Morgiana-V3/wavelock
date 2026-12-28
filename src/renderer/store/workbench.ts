@@ -6,7 +6,7 @@ import type { Command, Snapshot, Update } from '@/module/workbench'
 import { toast } from '@/renderer/component/Toast'
 import { keepRows } from '@/renderer/tool/stable'
 
-type Tab = 'rules' | 'network' | 'console' | 'browser' | 'mobile'
+type Tab = 'rules' | 'network' | 'browser' | 'mobile'
 const state = shallowRef<Snapshot>()
 const tab = ref<Tab>('rules')
 const exportKind = ref<ExportKind | null>(null)

@@ -169,7 +169,7 @@ const testProject = async () => {
     } finally {
       await browser?.close()
     }
-    await button('网络请求').click()
+    await button('网络抓取').click()
     await main.locator('.request-item').filter({ hasText: 'api/project' }).first().click()
     await button('响应').click()
     await button('修改响应').click()
@@ -182,10 +182,10 @@ const testProject = async () => {
     await main.keyboard.press('Escape')
     await button('代理规则').click()
     assert.equal(await button('本次字段修改').count(), 0)
-    await button('网络请求').click()
+    await button('网络抓取').click()
     await toggle.click()
     await main.getByRole('switch', { name: '允许 HTTPS', checked: false }).waitFor()
-    assert.equal(await button('网络请求').getAttribute('aria-pressed'), 'true')
+    assert.equal(await button('网络抓取').getAttribute('aria-pressed'), 'true')
     await button('代理规则').click()
     await button('HTTPS 范围').click()
     await address.waitFor()
@@ -231,7 +231,7 @@ const testProject = async () => {
     assert(existsSync(publicFile))
     await button('移除信任').click()
     await button('确认移除').click()
-    await main.getByText('Windows 未信任', { exact: true }).waitFor()
+    await main.getByText('系统未信任', { exact: true }).waitFor()
     assert(!existsSync(publicFile))
     const actions = (await readFile(publicFile + '.log', 'utf8')).trim().split(' ')
     assert.deepEqual(

@@ -122,9 +122,8 @@ const checkSettings = async ({ main, shot, button, resize, snapshot }) => {
   await shot('dark')
   await main.keyboard.press('Control+Shift+L')
   for (const [key, name] of [
-    ['2', '网络请求'],
-    ['3', '控制台'],
-    ['5', '手机调试'],
+    ['2', '网络抓取'],
+    ['4', '手机调试'],
     ['1', '代理规则']
   ]) {
     await main.keyboard.press('Control+' + key)

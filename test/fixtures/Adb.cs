@@ -1,5 +1,6 @@
 // 界面测试用的假 adb。同目录的 devices.txt 是当前插着的手机，收到的命令写入 log.txt。
 // 有 devtools.txt 时，手机上的 Chrome 由电脑上监听该端口的浏览器代替。
+// front.txt 是查询前台 App 时的回复，触摸和按键命令写入 input.txt。
 using System;
 using System.IO;
 using System.Text;
@@ -50,6 +51,8 @@ static class Adb
             string command;
             while ((command = Console.ReadLine()) != null)
             {
+                if (command.StartsWith("input ")) File.AppendAllText(Path.Combine(Root, "input.txt"), command + "\n");
+                if (command.Contains("ResumedActivity") && File.Exists(Path.Combine(Root, "front.txt"))) write(Read("front.txt"));
                 if (command.Contains("dumpsys window")) write("mDisplayId=0\n cur=540x1170\n");
                 write(command.Substring(command.LastIndexOf("echo ") + 5) + "\n");
             }

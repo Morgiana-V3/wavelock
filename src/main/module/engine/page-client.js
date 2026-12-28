@@ -7,7 +7,9 @@ function startPage(script) {
   const active = Symbol.for('wavelock.page')
   // 调试浏览器自带开发者工具，自动抓取会让其中的日志行号失真。
   if (window[active] || (data.auto === '1' && window[Symbol.for('wavelock.managed')])) return
-  window[active] = true
+  /** 每条日志的时间和真实位置。手机调试接入前的日志，浏览器只记得是这个脚本打印的，靠它找回位置。 */
+  const places = []
+  window[active] = { places }
   const endpoint = location.origin + data.endpoint
   const logs = data.log === '1'
   const inspect = data.inspect === '1'
@@ -165,6 +167,11 @@ function startPage(script) {
     isReporting = false
   }
 
+  const remember = (source) => {
+    places.push([Date.now(), source || ''])
+    if (places.length > 1000) places.shift()
+  }
+
   if (logs) {
     const levels = { log: 'log', info: 'info', warn: 'warn', error: 'error', debug: 'debug' }
     for (const name of ['dir', 'table', 'trace', 'group', 'groupCollapsed']) levels[name] = 'log'
@@ -172,13 +179,19 @@ function startPage(script) {
       const original = console[name]
       if (typeof original !== 'function') continue
       console[name] = function (...args) {
-        report(levels[name], args, locate())
+        const source = locate()
+        report(levels[name], args, source)
+        remember(source)
         return original.apply(console, args)
       }
     }
     const assert = console.assert
     console.assert = function (isTrue, ...args) {
-      if (!isTrue) report('error', ['Assertion failed:'].concat(args), locate())
+      if (!isTrue) {
+        const source = locate()
+        report('error', ['Assertion failed:'].concat(args), source)
+        remember(source)
+      }
       return assert.call(console, isTrue, ...args)
     }
     window.addEventListener(

@@ -74,9 +74,9 @@ const registerRoute = (
       }
       if (command.kind === 'usbAdb' && !command.clear) {
         const picked = await dialog.showOpenDialog(window, {
-          title: '选择本机 adb.exe 可执行文件',
+          title: '选择本机 ADB 可执行文件',
           properties: ['openFile'],
-          filters: [{ name: 'ADB 可执行文件', extensions: ['exe'] }]
+          filters: process.platform === 'win32' ? [{ name: 'ADB 可执行文件', extensions: ['exe'] }] : []
         })
         if (picked.canceled || !picked.filePaths[0]) return workbench.debug({ kind: 'usbStatus' })
         return workbench.debug({ ...command, path: picked.filePaths[0] })

@@ -142,7 +142,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
   } catch (error) {
     if (getErrorCode(error) !== 'ENOENT') {
       isDamaged = true
-      warning = '本机证书材料无法解密或校验。已保留原文件，请检查 Windows 用户和本机配置。'
+      warning = '本机证书材料无法解密或校验。已保留原文件，请检查登录的系统用户和本机配置。'
     }
   }
 
@@ -173,7 +173,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     if (!restoreOnLaunch) void check()
   }
 
-  /** 先比对当前证书，再由 Windows 决定是否接受变更。只有复查通过才继续。 */
+  /** 先比对当前证书，再由系统决定是否接受变更。只有复查通过才继续。 */
   const updateTrust = async ({
     fingerprint,
     kind
@@ -197,12 +197,12 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
     }
     controller.signal.throwIfAborted()
     if ((await check()) !== trusted) {
-      if (trusted) throw problem('TRUST_DECLINED', '安装已取消或未获 Windows 许可。可重试或手动安装。')
-      throw problem('UNTRUST_FAILED', '未能确认已移除信任，请在 Windows 中核对证书。')
+      if (trusted) throw problem('TRUST_DECLINED', '安装已取消或未获系统许可。可重试或手动安装。')
+      throw problem('UNTRUST_FAILED', '未能确认已移除信任，请在系统的证书管理工具中核对。')
     }
     if (!trusted) {
       await forget()
-      notify('已移除此证书在当前 Windows 用户下的信任。')
+      notify('已移除此证书在当前系统用户下的信任。')
     }
   }
 
@@ -436,7 +436,7 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
         await rename(path, path + '.' + randomUUID() + '.bak')
         isDamaged = false
         warning = ''
-        notify('原文件已在数据目录中备份，Windows 的信任设置未改变。')
+        notify('原文件已在数据目录中备份，系统的信任设置未改变。')
         return
       }
       case 'createRoot':
@@ -469,11 +469,25 @@ const createCertificateService = async ({ platform, activate, onChange, notify, 
         return remove(command.fingerprint)
     }
   }
+  /** 只给证书检查用的本机临时证书，不加入调试范围，也不保存。 */
+  const issueCheck = async (address = '127.0.0.1') => {
+    const { saved } = ensureCertificate()
+    if (saved.version === 1) throw problem('LEGACY_ROOT', '检查证书前，请先更换旧版根证书。')
+    const site = 'https://' + address
+    const [identity] = await issue({
+      bundle: addSites(saved, vault, [site]),
+      sites: [site],
+      vault,
+      signal: controller.signal
+    })
+    return identity!
+  }
   const dispose = () => {
     controller.abort()
     disable()
   }
   return {
+    issueCheck,
     publicRoot: () => ensureCertificate().root.raw,
     run,
     snapshot,

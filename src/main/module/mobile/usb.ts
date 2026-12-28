@@ -1,11 +1,12 @@
 /** 通过本机 ADB 实现 Android USB 真机代理调试、电脑代理同步、端口直通与调试证书推送。 */
 import { execFile } from 'node:child_process'
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { problem } from '@/main/lib/result'
 import type { ManualRoute } from '@/main/module/proxy'
+import { parseProxy } from '@/main/module/system/mac'
 import { parseEndpoint } from '@/module/rule'
 import { quoteShell } from './shell'
 
@@ -46,6 +47,29 @@ const guardScript = (port: number) =>
   ].join('\n')
 const startGuard = (port: number) =>
   `setsid sh -c ${quoteShell(guardScript(port))} wavelock-guard >/dev/null 2>&1 </dev/null &`
+
+type CertificatePage = 'picker' | 'security' | 'settings'
+
+const certificateFile = 'wavelock-ca.crt'
+
+/**
+ * Android 11 起，CA 证书只能由用户在系统设置里安装，电脑发起的安装窗口会被系统拦下。
+ * 各品牌的菜单层级不同，这里只用系统标准入口，依次尝试直到有一个能打开。
+ */
+const certificatePages = (sdk: number): { page: CertificatePage; action: string }[] => [
+  ...(sdk > 0 && sdk < 30 ? [{ page: 'picker' as const, action: 'android.credentials.INSTALL' }] : []),
+  { page: 'security', action: 'android.settings.SECURITY_SETTINGS' },
+  { page: 'settings', action: 'android.settings.SETTINGS' }
+]
+
+/** 推送只是放好文件，提示要说清还没安装，以及手机上现在打开了什么。 */
+const certificateMessage = (page: CertificatePage | null) =>
+  '证书文件已放到手机的下载目录，还没有安装。' +
+  (page === 'picker'
+    ? `请在手机的文件选择窗口里选 ${certificateFile}，用途选「VPN 和应用」。`
+    : page
+      ? '手机已打开设置，请按上面的步骤继续。'
+      : '请在手机上打开「设置」，按上面的步骤继续。')
 
 type UsbStatus = {
   adbAvailable: boolean
@@ -110,7 +134,19 @@ const parseWindowsProxyRegistry = (stdout: string, excludePort?: number): Manual
   return { server, bypass }
 }
 
-const readWindowsProxy = async (excludePort?: number): Promise<ManualRoute | undefined> => {
+const readSystemProxy = async (excludePort?: number): Promise<ManualRoute | undefined> => {
+  if (process.platform === 'darwin') {
+    try {
+      const { stdout } = await execFileAsync('/usr/sbin/scutil', ['--proxy'], { timeout: 3000 })
+      const { server, bypass } = parseProxy(stdout)
+      const endpoint = parseEndpoint(server)
+      if (!endpoint?.port) return undefined
+      const isLocal = ['127.0.0.1', 'localhost'].includes(endpoint.hostname)
+      return isLocal && endpoint.port === excludePort ? undefined : { server, bypass }
+    } catch {
+      return undefined
+    }
+  }
   if (process.platform !== 'win32') return undefined
   try {
     const { stdout } = await execFileAsync('reg.exe', ['query', INTERNET_SETTINGS_KEY], {
@@ -135,6 +171,17 @@ const exists = async (file: string) => {
 const candidatePaths = () => {
   const list: string[] = []
   if (process.env.WAVELOCK_ADB) list.push(process.env.WAVELOCK_ADB)
+  if (process.platform !== 'win32') {
+    // 从图标启动的应用读不到终端里的 PATH，需要直接检查常见安装位置。
+    for (const root of [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT])
+      if (root) list.push(join(root, 'platform-tools', 'adb'))
+    list.push(
+      join(homedir(), 'Library', 'Android', 'sdk', 'platform-tools', 'adb'),
+      '/opt/homebrew/bin/adb',
+      '/usr/local/bin/adb'
+    )
+    return [...new Set(list)]
+  }
   if (process.env.LOCALAPPDATA) {
     list.push(join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'adb.exe'))
     list.push(
@@ -218,7 +265,7 @@ const createUsbMobile = ({ onChange, getSystemManual, getProxyPort, openEntry }:
   const detectPcProxy = async (): Promise<ManualRoute | undefined> => {
     const fromSystem = getSystemManual()
     if (fromSystem) return fromSystem
-    return readWindowsProxy(getProxyPort())
+    return readSystemProxy(getProxyPort())
   }
 
   const findAdb = async (): Promise<string | null> => {
@@ -258,7 +305,11 @@ const createUsbMobile = ({ onChange, getSystemManual, getProxyPort, openEntry }:
     if (!adb) {
       throw problem(
         'ADB_MISSING',
-        '未检测到 ADB（Android 调试桥）。请先安装 Android Platform Tools（例如运行 winget install Google.PlatformTools），或手动指定 adb.exe 路径。'
+        '未检测到 ADB（Android 调试桥）。请先安装 Android Platform Tools（例如运行 ' +
+          (process.platform === 'darwin'
+            ? 'brew install --cask android-platform-tools'
+            : 'winget install Google.PlatformTools') +
+          '），或手动指定 ADB 路径。'
       )
     }
     return adb
@@ -284,7 +335,7 @@ const createUsbMobile = ({ onChange, getSystemManual, getProxyPort, openEntry }:
       customAdbPath = null
       return status()
     }
-    if (!(await exists(filePath))) throw problem('ADB_MISSING', '指定的 adb.exe 不存在。')
+    if (!(await exists(filePath))) throw problem('ADB_MISSING', '指定的 ADB 文件不存在。')
     await runAdb(filePath, ['version'], 4000)
     customAdbPath = filePath
     return status()
@@ -401,54 +452,34 @@ const createUsbMobile = ({ onChange, getSystemManual, getProxyPort, openEntry }:
     return status()
   }
 
-  /** 将 WAVELOCK 调试根证书推送到手机 Download 目录，并尝试直接拉起系统证书安装页。 */
+  /** 依次尝试系统标准入口。am 找不到页面时可能只在输出里报错，所以同时检查输出。 */
+  const openCertificatePage = async (adb: string, serial: string): Promise<CertificatePage | null> => {
+    const sdk = await runAdb(adb, ['-s', serial, 'shell', 'getprop', 'ro.build.version.sdk'], 3000)
+      .then((res) => Number(res.stdout) || 0)
+      .catch(() => 0)
+    for (const { page, action } of certificatePages(sdk)) {
+      const isOpened = await runAdb(adb, ['-s', serial, 'shell', 'am', 'start', '-a', action], 6000)
+        .then((res) => !/^(Error|Exception|java\.)/im.test(res.stdout + '\n' + res.stderr))
+        .catch(() => false)
+      if (isOpened) return page
+    }
+    return null
+  }
+
+  /** 将 WAVELOCK 调试根证书放到手机 Download 目录，并打开系统里可以选择证书的页面，由用户完成安装。 */
   const pushCertificate = async (serial: string, cert: Buffer | string) => {
     const adb = await requireAdb()
     const device = await requireDevice(adb, serial)
     const dir = await mkdtemp(join(tmpdir(), 'wavelock-usb-cert-'))
-    const localFile = join(dir, 'wavelock-ca.crt')
-    const remoteFile = '/sdcard/Download/wavelock-ca.crt'
     try {
+      const localFile = join(dir, certificateFile)
       await writeFile(localFile, cert)
-      await runAdb(adb, ['-s', device.serial, 'push', localFile, remoteFile])
-      let launched = false
-      try {
-        await runAdb(
-          adb,
-          [
-            '-s',
-            device.serial,
-            'shell',
-            'am',
-            'start',
-            '-a',
-            'android.credentials.INSTALL',
-            '-t',
-            'application/x-x509-ca-cert',
-            '-d',
-            'file://' + remoteFile
-          ],
-          6000
-        )
-        launched = true
-      } catch {
-        // 部分国产 ROM 限制 file:// Intent，退回打开系统安全设置页
-        await runAdb(
-          adb,
-          ['-s', device.serial, 'shell', 'am', 'start', '-a', 'android.settings.SECURITY_SETTINGS'],
-          6000
-        ).catch(() => undefined)
-      }
-      return {
-        remotePath: remoteFile,
-        launched,
-        message: launched
-          ? '证书已推送到手机，请在手机上按提示完成安装。'
-          : '证书已推送到手机 /sdcard/Download/wavelock-ca.crt。请在手机「设置 → 安全 → 加密与凭据 → 安装 CA 证书」中选择该文件。'
-      }
+      await runAdb(adb, ['-s', device.serial, 'push', localFile, '/sdcard/Download/' + certificateFile])
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined)
     }
+    const page = await openCertificatePage(adb, device.serial)
+    return { page, message: certificateMessage(page) }
   }
 
   const cleanup = async () => {
@@ -490,6 +521,6 @@ export {
   createUsbMobile,
   parseAdbDevices,
   parseWindowsProxyRegistry,
-  readWindowsProxy,
+  readSystemProxy,
   guardScript
 }

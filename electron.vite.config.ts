@@ -23,7 +23,11 @@ const createConfig = (name: 'main' | 'preload') => ({
     lib: {
       entry:
         name === 'main'
-          ? { index: resolve('src/main/index.ts'), mcp: resolve('src/mcp/index.ts') }
+          ? {
+              index: resolve('src/main/index.ts'),
+              mcp: resolve('src/mcp/index.ts'),
+              'system-proxy': resolve('src/system-proxy/index.ts')
+            }
           : resolve('src/preload/index.ts'),
       formats: ['cjs' as const]
     },

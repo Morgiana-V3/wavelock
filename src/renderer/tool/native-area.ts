@@ -2,8 +2,9 @@
 const getNativeArea = () => {
   // 弹窗和右键菜单打开时，网页会暂时移开。
   if (document.querySelector('dialog[open], .component--context-menu')) return
-  const rect = document.querySelector('.viewport-host')?.getBoundingClientRect()
-  return rect?.width && rect.height ? rect : undefined
+  return [...document.querySelectorAll('.viewport-host')]
+    .map((item) => item.getBoundingClientRect())
+    .find((rect) => rect.width && rect.height)
 }
 
 export { getNativeArea }

@@ -2,7 +2,7 @@
   <aside
     class="view--side-bar"
     data-tips="right"
-    :class="{ 'is-compact': isCompact }"
+    :class="{ 'is-compact': isCompact, 'is-mac': isMac }"
   >
     <header class="heading">
       <div
@@ -292,7 +292,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
-  SquareTerminal,
   Sun,
   Wrench
 } from 'lucide-vue-next'
@@ -303,6 +302,7 @@ import { useHttps } from '@/renderer/hook/use-https'
 import { useSwitch } from '@/renderer/hook/use-switch'
 import { useTheme } from '@/renderer/hook/use-theme'
 import { workbench } from '@/renderer/store/workbench'
+import { isMac } from '@/renderer/tool/platform'
 import OverrideBar from './OverrideBar.vue'
 import ProfilePanel from './ProfilePanel.vue'
 
@@ -340,21 +340,13 @@ const tabs = [
     shortcut: 'Ctrl+1',
     tip: ''
   },
-  { key: 'network', label: '网络请求', ariaLabel: '网络请求', icon: Activity, shortcut: 'Ctrl+2', tip: '' },
-  {
-    key: 'console',
-    label: '控制台',
-    ariaLabel: '控制台',
-    icon: SquareTerminal,
-    shortcut: 'Ctrl+3',
-    tip: '查看命中规则的网页打印的日志和报错，适合打不开开发者工具的 WebView 和游戏内网页'
-  },
+  { key: 'network', label: '网络抓取', ariaLabel: '网络抓取', icon: Activity, shortcut: 'Ctrl+2', tip: '' },
   {
     key: 'browser',
     label: '调试浏览器',
     ariaLabel: '调试浏览器',
     icon: Globe,
-    shortcut: 'Ctrl+4',
+    shortcut: 'Ctrl+3',
     tip: '打开自动使用当前规则的浏览器，可以分离成窗口，或换成本机的 Chrome / Edge'
   },
   {
@@ -362,7 +354,7 @@ const tabs = [
     label: '手机调试',
     ariaLabel: '手机调试',
     icon: Smartphone,
-    shortcut: 'Ctrl+5',
+    shortcut: 'Ctrl+4',
     tip: '查看并操作 Android 手机画面，读取控制台和请求'
   }
 ] as const
@@ -598,8 +590,18 @@ const openTab = (key: (typeof tabs)[number]['key']) => {
     .switch-track();
   }
 
+  // macOS 的窗口按钮在左上角，标题下移一行，收起后也要留出按钮的宽度。
+  &.is-mac .heading {
+    height: calc(var(--title-bar) + 28px);
+    padding-top: 28px;
+  }
+
   &.is-compact {
     width: 56px;
+
+    &.is-mac {
+      width: 80px;
+    }
 
     .heading,
     .nav-btn {

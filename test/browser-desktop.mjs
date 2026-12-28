@@ -111,7 +111,7 @@ try {
     port
   )
   assert.ok(configured.success, JSON.stringify(configured))
-  await page.keyboard.press('Control+4')
+  await page.keyboard.press('Control+3')
   const address = page.locator('#browser-url')
   await address.waitFor({ timeout: 20000 })
   await address.fill(url)

@@ -106,7 +106,7 @@ const examples = [
   },
   {
     title: '网页日志和元素检查',
-    note: '命中规则的网页会自动出现在「控制台」。关闭自动抓取后，用 log 指定网页。weinre 只用于本机网页，在「网络工具 → 元素检查」查看',
+    note: 'log 指定的网页日志可以由 Agent 读取。weinre 只用于本机网页，在「网络工具 → 元素检查」查看',
     code: 'app.test 127.0.0.1:8080 log://demo weinre://demo'
   },
   {

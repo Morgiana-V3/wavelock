@@ -36,7 +36,8 @@
     "format": "prettier --write src test script extension *.ts",
     "check": "npm run build && npm test && npm run test:editor && npm run test:system && npm run test:desktop && npm run test:project",
     "test:packaged": "node test/desktop.mjs --packaged",
-    "package:win": "npm run build && node script/package.mjs"
+    "package:win": "npm run build && node script/package.mjs",
+    "package:mac": "npm run build && node script/package-mac.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

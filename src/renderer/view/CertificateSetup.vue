@@ -3,7 +3,7 @@
     <template v-if="state?.https.isDamaged">
       <h2 class="section-title">恢复 HTTPS</h2>
       <p class="note">
-        请先用当初生成证书的 Windows 用户打开试试。如果要重新开始，请先在用户证书管理器里移除之前安装的
+        请先用当初生成证书的系统用户打开试试。如果要重新开始，请先在系统的证书管理工具里移除之前安装的
         WAVELOCK 证书。
       </p>
       <div class="info">
@@ -22,7 +22,7 @@
           :disabled="isBusy"
           @click="runHttps({ kind: 'showCertificateManager' })"
         >
-          打开用户证书管理器
+          {{ isMac ? '打开钥匙串访问' : '打开用户证书管理器' }}
         </button>
         <button
           class="primary-btn"
@@ -35,8 +35,14 @@
     </template>
     <template v-else>
       <p class="heading">只需安装一次，所有项目共用。</p>
-      <p class="note">证书只安装给当前 Windows 用户，其他使用 Windows 证书库的软件也会信任它。</p>
-      <p class="note">系统弹出提示时，请核对证书名称以 WAVELOCK Dev 开头。</p>
+      <p class="note">证书只安装给当前系统用户，其他使用系统证书库的软件也会信任它。</p>
+      <p class="note">
+        {{
+          isMac
+            ? '系统会要求输入这台电脑的登录密码，确认后才会安装。'
+            : '系统弹出提示时，请核对证书名称以 WAVELOCK Dev 开头。'
+        }}
+      </p>
       <div class="buttons">
         <button
           class="text-btn"
@@ -58,11 +64,12 @@
   </section>
 </template>
 <script lang="ts" setup>
-/** 这里仅管理电脑上的根证书。安装前说明信任范围，由用户确认后调用 Windows。 */
+/** 这里仅管理电脑上的根证书。安装前说明信任范围，由用户确认后调用系统。 */
 import { ref } from 'vue'
 import { ShieldCheck } from 'lucide-vue-next'
 import { useHttps } from '@/renderer/hook/use-https'
 import { workbench } from '@/renderer/store/workbench'
+import { isMac } from '@/renderer/tool/platform'
 
 const { state, runHttps, isBusy } = workbench
 const { create, install, stage } = useHttps()

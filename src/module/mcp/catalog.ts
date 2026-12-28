@@ -30,7 +30,6 @@ const navigation = z.strictObject({
     'https',
     'certificates',
     'guide',
-    'console',
     'mobile',
     'browser',
     'record',
@@ -220,7 +219,7 @@ const tools = {
   system_proxy: tool(
     '切换系统代理',
     'confirm',
-    '启停 Windows 系统代理，只接入规则里的域名和 HTTPS 范围里的站点。启用前须启动本机代理。',
+    '启停系统代理，只接入规则里的域名和 HTTPS 范围里的站点。启用前须启动本机代理。',
     {
       enabled: z.boolean()
     }

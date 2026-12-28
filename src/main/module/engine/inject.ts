@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { constants, createBrotliDecompress, createGunzip } from 'node:zlib'
 import client from './page-client.js?raw'
+import { pageScript } from '@/config/page'
 import { relaxHeaders, relaxMeta } from './policy'
 
 type Tag = { endpoint: string; origin: string; log: boolean; inspect: boolean; auto: boolean }
@@ -13,7 +14,8 @@ type Tag = { endpoint: string; origin: string; log: boolean; inspect: boolean; a
 const headBytes = 256 * 1024
 const headMs = 1000
 
-const code = '(' + client + ')(document.currentScript);'
+// 给脚本单独命名，调试工具才能把它和网页自己的代码分开。不能换行，否则网页报错的行号会变。
+const code = '(' + client + ')(document.currentScript);//# sourceURL=' + pageScript
 const hash = "'sha256-" + createHash('sha256').update(code).digest('base64') + "'"
 
 const encodingOf = (headers: IncomingHttpHeaders) =>

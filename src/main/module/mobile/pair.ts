@@ -7,19 +7,11 @@ import type { Mobile } from '@/module/workbench'
 const pairPath = '/__wavelock__/pair'
 const createKey = () => randomBytes(24).toString('base64url')
 
-/** 限定一个浏览器和来源 IP，配对信息只保留在本次监听期间。 */
+/** 限定一台设备的来源 IP，配对信息只保留在本次监听期间。扫码的 App 和安装证书的浏览器可以不同。 */
 const createPair = (onChange: () => void) => {
   const token = createKey()
-  const cookie = `wl_${createKey()}=${createKey()}`
   let device: string | undefined
   let qr = ''
-
-  const isPaired = (request: IncomingMessage) =>
-    Boolean(
-      device &&
-      device === request.socket.remoteAddress &&
-      request.headers.cookie?.split(/;\s*/).includes(cookie)
-    )
 
   /** 配对完成后跳回目标路径，不让二维码的密钥出现在代理请求中。 */
   const handle = (request: IncomingMessage, response: ServerResponse, destination: string) => {
@@ -50,7 +42,6 @@ const createPair = (onChange: () => void) => {
       qr = ''
       response
         .writeHead(200, {
-          'set-cookie': cookie + '; Path=/; HttpOnly; SameSite=Strict',
           'content-type': 'application/json'
         })
         .end(JSON.stringify({ path: destination }))
@@ -68,10 +59,9 @@ const createPair = (onChange: () => void) => {
       color: { dark: '#1d1d1f' }
     })
   }
-  const snapshot = (origin: string): Mobile => ({ origin, qr, isPaired: Boolean(device) })
+  const snapshot = (origin: string): Omit<Mobile, 'checks'> => ({ origin, qr, isPaired: Boolean(device) })
   return {
     handle,
-    isPaired,
     generate,
     snapshot,
     matches: (address?: string) => !!device && device === address

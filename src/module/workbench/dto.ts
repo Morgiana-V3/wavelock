@@ -77,6 +77,8 @@ export type Mobile = {
   origin: string
   /** 已有一台手机成功配对 */
   isPaired: boolean
+  /** 手机上各个 App 的证书检查结果 */
+  checks: { app: string; status: 'trusted' | 'untrusted' | 'unknown'; at: number }[]
 }
 
 export type Snapshot = {

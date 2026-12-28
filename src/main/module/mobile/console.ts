@@ -96,7 +96,7 @@ const toValue = (obj: RemoteObj, session: number, isNested = false): ConsoleValu
   return value
 }
 
-/** 按 Chrome 的规则处理 %s、%d、%o 等占位符，%c 的样式不显示。 */
+/** 按 Chrome 的规则处理 %s、%d、%o 等占位符，%c 的样式随后面的文字保留。 */
 const toParts = (args: RemoteObj[], session: number): ConsoleValue[] => {
   const [first, ...rest] = args
   if (
@@ -109,8 +109,9 @@ const toParts = (args: RemoteObj[], session: number): ConsoleValue[] => {
   const parts: ConsoleValue[] = []
   let text = ''
   let last = 0
+  let style = ''
   const pushText = () => {
-    if (text) parts.push({ kind: 'string', text, isJoined: true })
+    if (text) parts.push({ kind: 'string', text, isJoined: true, ...(style && { style }) })
     text = ''
   }
   for (const match of first.value.matchAll(/%([sdifoOc%])/g)) {
@@ -127,7 +128,10 @@ const toParts = (args: RemoteObj[], session: number): ConsoleValue[] => {
       pushText()
       parts.push({ ...toValue(item, session), isJoined: true })
     } else if (code === 's') text += formatRemote(item)
-    else if (code !== 'c') {
+    else if (code === 'c') {
+      pushText()
+      style = formatRemote(item).slice(0, 1000)
+    } else {
       const value = Number(item.value ?? item.unserializableValue ?? NaN)
       text += String(code === 'f' ? value : Math.trunc(value))
     }

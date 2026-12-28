@@ -54,7 +54,7 @@ onBeforeUnmount(() => {
 </script>
 <style lang="less" scoped>
 .component--dialog {
-  // 标题栏内触发的确认框也必须接收 Windows 原生点击。
+  // 标题栏内触发的确认框也必须接收系统原生点击。
   -webkit-app-region: no-drag;
   width: min(464px, 92vw);
   max-height: 92dvh;

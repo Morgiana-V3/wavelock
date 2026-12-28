@@ -14,7 +14,7 @@
             本机代理
             <Tooltip
               label="本机代理说明"
-              text="只有这台电脑能连接。用侧栏的环境开关启动或停止，打开「系统代理」后才会接入 Windows 的浏览器和应用。"
+              text="只有这台电脑能连接。用侧栏的环境开关启动或停止，打开「系统代理」后才会接入跟随系统代理的浏览器和应用。"
             />
           </h2>
           <form
@@ -132,6 +132,30 @@
           </Tooltip>
         </div>
       </div>
+      <div class="group">
+        <div class="row">
+          <h2 class="name">
+            读取网页日志
+            <Tooltip
+              label="读取网页日志说明"
+              text="在命中规则的网页里插入一小段脚本来读取日志，供 Agent 查看。关闭后只读取规则里写了 log:// 的网页。"
+            />
+          </h2>
+          <button
+            class="watch-btn"
+            role="switch"
+            aria-label="读取网页日志"
+            :aria-checked="watching.isOn.value"
+            :disabled="isBusy"
+            @click="watching.flip"
+          >
+            <span
+              class="track"
+              :class="{ 'is-on': watching.isOn.value, 'is-moving': watching.isMoving.value }"
+            />
+          </button>
+        </div>
+      </div>
       <div class="buttons">
         <button
           v-if="isValid && !isReady"
@@ -160,6 +184,7 @@ import { Copy, FolderOpen, Shuffle } from 'lucide-vue-next'
 import { portSchema } from '@/module/rule'
 import Dialog from '@/renderer/component/Dialog.vue'
 import Tooltip from '@/renderer/component/Tooltip.vue'
+import { useSwitch } from '@/renderer/hook/use-switch'
 import { useHttps } from '@/renderer/hook/use-https'
 import { workbench } from '@/renderer/store/workbench'
 import { copy } from '@/renderer/tool/copy'
@@ -182,6 +207,15 @@ const connection = computed(() => {
   if (mode === 'https') return '当前仅接入 HTTPS 范围内的站点。要接入全部规则，请在扩展中取消此限制。'
   return '扩展已连接，规则更改后自动同步。'
 })
+const watching = useSwitch(
+  () => Boolean(state.value?.proxy.isWatchingPages),
+  () => {
+    const { proxy } = state.value ?? {}
+    if (!proxy) return
+    const { port: current, isRecordingAll, isWatchingPages } = proxy
+    return run({ kind: 'configure', port: current, isRecordingAll, isWatchingPages: !isWatchingPages })
+  }
+)
 const save = async (value: number) => {
   const config = state.value?.proxy
   if (!config) return false
@@ -229,6 +263,14 @@ const shuffle = () => {
     gap: 10px;
     min-height: 54px;
     padding: 8px 0;
+  }
+
+  .watch-btn {
+    padding: 6px 0;
+  }
+
+  .track {
+    .switch-track();
   }
 
   .name {

@@ -224,7 +224,7 @@
           class="state-icon"
         />
         <h3>调试浏览器在单独的窗口中</h3>
-        <p>已打开 {{ managed.pages }} 个标签页。可以一边操作网页，一边在这里查看「网络请求」。</p>
+        <p>已打开 {{ managed.pages }} 个标签页。可以一边操作网页，一边在这里查看「网络抓取」。</p>
         <div class="state-actions">
           <button
             class="btn-primary"

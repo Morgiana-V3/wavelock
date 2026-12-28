@@ -162,7 +162,7 @@ describe('整机画面', () => {
     let cur = '1200x2608'
     const { screen, opened, closed, onSize, onVideo } = setup(async () => dump(cur))
     await screen.start()
-    expect(opened[0]).toMatchObject({ width: 736, height: 1600 })
+    expect(opened[0]).toMatchObject({ width: 1200, height: 2608 })
     const frame = { key: true, codec: 'avc1.640032', data: new Uint8Array(1) }
     opened[0]?.onFrame(frame)
     opened[0]?.onFrame(frame)
@@ -171,9 +171,20 @@ describe('整机画面', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(onSize).toHaveBeenLastCalledWith({ width: 2608, height: 1200 })
     expect(closed).toEqual([0])
-    expect(opened[1]).toMatchObject({ width: 1600, height: 736 })
+    expect(opened[1]).toMatchObject({ width: 2608, height: 1200 })
     screen.close()
     expect(closed).toEqual([0, 1])
+  })
+
+  it('短时间内反复解码出错时降低分辨率，偶尔一次不降', async () => {
+    const { screen, opened } = setup(async () => dump('1200x2608'))
+    await screen.start()
+    await vi.advanceTimersByTimeAsync(20_000)
+    screen.restart()
+    expect(opened.at(-1)).toMatchObject({ width: 1200, height: 2608 })
+    screen.restart()
+    expect(opened.at(-1)).toMatchObject({ width: 736, height: 1600 })
+    screen.close()
   })
 
   it('手机不支持视频时换尺寸再试，仍失败则改用截图', async () => {
@@ -182,14 +193,68 @@ describe('整机画面', () => {
     opened[0]?.onEnd()
     await vi.advanceTimersByTimeAsync(0)
     expect(opened).toHaveLength(2)
+    expect(opened[1]).toMatchObject({ width: 736, height: 1600 })
     opened[1]?.onEnd()
+    await vi.advanceTimersByTimeAsync(0)
+    opened[2]?.onEnd()
     await vi.advanceTimersByTimeAsync(250)
-    expect(opened).toHaveLength(2)
+    expect(opened).toHaveLength(3)
     expect(onImage.mock.calls.length).toBeGreaterThan(1)
     screen.close()
     const count = onImage.mock.calls.length
     await vi.advanceTimersByTimeAsync(1000)
     expect(onImage).toHaveBeenCalledTimes(count)
+  })
+
+  const frame = { key: true, codec: 'avc1.640032', data: new Uint8Array(1) }
+
+  it('隔很久才中断一次时始终保持视频，不会累计成截图', async () => {
+    const { screen, opened, onImage } = setup(async () => dump('1200x2608'))
+    await screen.start()
+    for (let i = 0; i < 12; i++) {
+      opened.at(-1)?.onFrame(frame)
+      await vi.advanceTimersByTimeAsync(11_000)
+      opened.at(-1)?.onEnd()
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(opened).toHaveLength(13)
+    expect(opened.at(-1)).toMatchObject({ width: 1200, height: 2608 })
+    expect(onImage).not.toHaveBeenCalled()
+    screen.close()
+  })
+
+  it('退回截图后定期重试视频，恢复后晚到的截图不会顶掉视频', async () => {
+    const { screen, opened, capture, onImage, onVideo } = setup(async () => dump('1200x2608'))
+    await screen.start()
+    for (let i = 0; i < 3; i++) {
+      opened.at(-1)?.onEnd()
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(onImage).toHaveBeenCalled()
+    let finish: (png: Buffer<ArrayBuffer>) => void = () => undefined
+    capture.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(opened).toHaveLength(4)
+    expect(opened[3]).toMatchObject({ width: 1200, height: 2608 })
+    opened[3]?.onFrame(frame)
+    const count = onImage.mock.calls.length
+    finish(Buffer.from('late'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(onImage).toHaveBeenCalledTimes(count)
+    expect(onVideo).toHaveBeenLastCalledWith({ ...frame, start: true })
+    screen.close()
+  })
+
+  it('短时间内反复中断先降低分辨率', async () => {
+    const { screen, opened } = setup(async () => dump('1200x2608'))
+    await screen.start()
+    for (let i = 0; i < 6; i++) {
+      opened.at(-1)?.onFrame(frame)
+      opened.at(-1)?.onEnd()
+      await vi.advanceTimersByTimeAsync(100)
+    }
+    expect(opened.at(-1)).toMatchObject({ width: 736, height: 1600 })
+    screen.close()
   })
 
   it('拔线后提示一次并停止', async () => {

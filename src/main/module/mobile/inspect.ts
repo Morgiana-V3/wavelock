@@ -1,4 +1,4 @@
-/** Android USB 真机实时预览（CDP Screencast / 整机视频）与实时控制台打印、JS 执行、触控反控服务。 */
+/** 手机整机画面与触摸操作，以及同时接入的网页调试：日志、请求、执行 JS 和定位元素。 */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { problem } from '@/main/lib/result'
@@ -6,7 +6,8 @@ import type { Capture } from '@/main/module/capture'
 import { createRecorder } from '@/main/module/managed/network'
 import type { Paused } from '@/main/module/managed/mock'
 import type { TracePort, TraceService } from '@/main/module/trace'
-import type { ConsoleValue } from '@/module/debug'
+import { pageScript } from '@/config/page'
+import type { ConsoleTable, ConsoleValue, PhoneFront, PhoneNode } from '@/module/debug'
 import {
   joinParts,
   needsPreview,
@@ -16,11 +17,16 @@ import {
   toParts,
   type RemoteObj
 } from './console'
+import { readCopy, readTable, runCode } from './evaluate'
 import { createPhoneMocks } from './mock'
 import { createPhoneScreen, type PhoneScreen } from './screen'
 import { createInputQueue, createPhoneShell, quoteShell, type PhoneShell } from './shell'
+import { getSocketPackage, parseFrontApp, pickVisible } from './browsers'
+import { completeUrl } from '@/module/address'
 
 const execFileAsync = promisify(execFile)
+/** 打开网址后，等浏览器把网页列入调试列表的时间 */
+const openWaitMs = 6000
 
 type UsbInspectTarget = {
   id: string
@@ -29,6 +35,14 @@ type UsbInspectTarget = {
   title: string
   url: string
   wsUrl: string
+  view?: {
+    visible?: boolean
+    empty?: boolean
+    screenX?: number
+    screenY?: number
+    width?: number
+    height?: number
+  }
 }
 
 type UsbConsoleEntry = {
@@ -40,29 +54,44 @@ type UsbConsoleEntry = {
   /** 含有对象的日志才有，按参数分开保存 */
   parts?: ConsoleValue[]
   url?: string
+  /** 所在分组的序号，由外到内 */
+  groups?: number[]
+  /** 这条日志是一个分组的标题 */
+  group?: 'open' | 'collapsed'
+  /** console.table 的内容 */
+  table?: ConsoleTable
   /** 产生这条日志的手机 */
   serial?: string
 }
 
 type UsbInspectState = {
-  mode: 'off' | 'cdp' | 'screen'
+  /** 是否接入了手机网页 */
+  mode: 'off' | 'cdp'
+  /** 是否正在显示手机画面 */
+  isMirroring: boolean
   serial: string | null
   socket: string | null
   targetId: string | null
   title: string
   url: string
   captureNetwork: boolean
+  /** 手机屏幕的像素尺寸 */
   width: number
   height: number
 }
 
+/** 网页在手机屏幕上的位置，单位是屏幕像素。scale 是一个网页像素对应的屏幕像素。 */
+type PageArea = { x: number; y: number; width: number; height: number; scale: number }
+
 type UsbInspectEvent =
   | { type: 'state'; state: UsbInspectState }
-  | { type: 'frame'; mode: 'cdp' | 'screen'; data: string; width: number; height: number }
+  | { type: 'frame'; data: string; width: number; height: number }
   /** 整机画面的一帧 H.264 数据，start 表示换了新的视频流 */
   | { type: 'video'; start: boolean; key: boolean; codec?: string; data: Uint8Array }
   | { type: 'console'; entry: UsbConsoleEntry }
   | { type: 'consoleClear' }
+  | { type: 'copy'; text: string }
+  | { type: 'picking'; isPicking: boolean }
   | { type: 'error'; message: string }
 
 const mapLevel = (type: string): UsbConsoleEntry['level'] => {
@@ -94,6 +123,47 @@ const parseDevToolsSockets = (unixText: string): string[] => {
   })
 }
 
+/** WebView 会在描述里附上自己的位置和是否可见，浏览器标签页没有。 */
+const parseView = (text: unknown): UsbInspectTarget['view'] => {
+  if (typeof text !== 'string' || !text.startsWith('{')) return
+  try {
+    return JSON.parse(text) as UsbInspectTarget['view']
+  } catch {
+    // 格式不认识时按没有描述处理。
+  }
+}
+
+/** 主屏状态栏的高度，状态栏隐藏时为 0。width 用来排除手机上的其他屏幕。 */
+const parseStatusBar = (text: string, width: number) => {
+  for (const line of text.split('\n')) {
+    const match = /type=statusBars frame=\[0,0\]\[(\d+),(\d+)\] visible=(true|false)/.exec(line)
+    if (match && Number(match[1]) === width) return match[3] === 'true' ? Number(match[2]) : 0
+  }
+  return 0
+}
+
+/** 浏览器不报告哪个标签页正在显示，只能问网页自己。后台标签页可能被冻结，超时按不可见处理。 */
+const isPageVisible = (wsUrl: string) =>
+  new Promise<boolean>((resolve) => {
+    const socket = new WebSocket(wsUrl)
+    const finish = (value: boolean) => {
+      clearTimeout(timer)
+      socket.close()
+      resolve(value)
+    }
+    const timer = setTimeout(() => finish(false), 1000)
+    socket.onopen = () =>
+      socket.send(
+        JSON.stringify({
+          id: 1,
+          method: 'Runtime.evaluate',
+          params: { expression: "document.visibilityState === 'visible'" }
+        })
+      )
+    socket.onmessage = ({ data }) => finish(String(data).includes('"value":true'))
+    socket.onerror = () => finish(false)
+  })
+
 const createUsbInspector = (options: {
   getAdb: () => Promise<string>
   capture: Capture
@@ -102,6 +172,8 @@ const createUsbInspector = (options: {
 }) => {
   const forwards = new Map<string, { serial: string; socket: string; localPort: number }>()
   let ws: WebSocket | undefined
+  /** 当前网页的调试地址，开发者工具用它另开一个连接 */
+  let pageUrl = ''
   let recorder: ReturnType<typeof createRecorder> | undefined
   let trace: TracePort | undefined
   /** 接入时手机会先补发旧日志，补发结束后才算新产生的 */
@@ -119,6 +191,10 @@ const createUsbInspector = (options: {
   let session = 0
   /** 重新接入时手机会重发旧日志，用来源和时间认出同一条 */
   const origins = new WeakMap<UsbConsoleEntry, { key: string; session: number }>()
+  /** 当前打开着的 console.group */
+  let groups: number[] = []
+  /** 接入前由日志脚本转发的日志，浏览器没有保存真实位置，需要向网页读取 */
+  let lost: { seq: number; time: number; context: number }[] = []
   const notes = new Map<string, string>()
   const mocks = createPhoneMocks()
   const pending = new Map<
@@ -132,6 +208,7 @@ const createUsbInspector = (options: {
 
   let current: UsbInspectState = {
     mode: 'off',
+    isMirroring: false,
     serial: null,
     socket: null,
     targetId: null,
@@ -191,7 +268,7 @@ const createUsbInspector = (options: {
 
   /** 手机重发的旧日志不带对象摘要，需要补读一次再更新。 */
   const pushArgs = (
-    entry: Pick<UsbConsoleEntry, 'level' | 'source' | 'url'>,
+    entry: Pick<UsbConsoleEntry, 'level' | 'source' | 'url' | 'groups' | 'group'>,
     args: RemoteObj[],
     time?: unknown
   ) => {
@@ -199,24 +276,104 @@ const createUsbInspector = (options: {
       .map((item) => String(item.value ?? item.unserializableValue ?? item.description))
       .join(' ')
     const pushed = pushLog({ ...entry, ...describeArgs(args) }, { time, text })
-    if (!args.some(needsPreview)) return
+    if (args.some(needsPreview)) {
+      const from = session
+      void Promise.all(args.map((item) => (needsPreview(item) ? readPreview(sendCdp, item) : item))).then(
+        (items) => {
+          if (from === session) patchLog(pushed.seq, describeArgs(items))
+        }
+      )
+    }
+    return pushed
+  }
+
+  /** 日志显示后才读到的内容，补进原来那条。 */
+  const patchLog = (seq: number, change: Partial<UsbConsoleEntry>) => {
+    const index = logs.findIndex((item) => item.seq === seq)
+    const old = logs[index]
+    if (!old) return
+    const next = { ...old, ...change }
+    const known = origins.get(old)
+    if (known) origins.set(next, known)
+    logs[index] = next
+    options.onEvent({ type: 'console', entry: next })
+  }
+
+  const toPlace = (url: string, line: number) => url.split('?')[0] + ':' + line
+
+  /** 日志脚本和浏览器各记了一份，按时间先后一一对应。 */
+  const findPlaces = async () => {
+    const items = lost
+    lost = []
     const from = session
-    void Promise.all(args.map((item) => (needsPreview(item) ? readPreview(sendCdp, item) : item))).then(
-      (items) => {
-        const index = logs.indexOf(pushed)
-        if (index < 0 || from !== session) return
-        const next = { ...pushed, ...describeArgs(items) }
-        const known = origins.get(pushed)
-        if (known) origins.set(next, known)
-        logs[index] = next
-        options.onEvent({ type: 'console', entry: next })
+    for (const context of new Set(items.map((item) => item.context))) {
+      const reply = await sendCdp<{ result?: { value?: unknown } }>('Runtime.evaluate', {
+        expression: "globalThis[Symbol.for('wavelock.page')]?.places",
+        contextId: context,
+        returnByValue: true,
+        silent: true
+      }).catch(() => undefined)
+      if (from !== session) return
+      const places = Array.isArray(reply?.result?.value) ? (reply.result.value as [number, string][]) : []
+      let index = 0
+      for (const item of items) {
+        if (item.context !== context) continue
+        while ((places[index]?.[0] ?? Infinity) < item.time - 5) index++
+        const place = places[index]
+        if (!place || place[0] > item.time + 5) continue
+        index++
+        const match = /^(.+):(\d+):\d+$/.exec(place[1])
+        if (match?.[1]) patchLog(item.seq, { url: toPlace(match[1], Number(match[2])) })
       }
+    }
+  }
+
+  const handleConsole = (params: Record<string, unknown>) => {
+    const type = String(params.type ?? 'log')
+    if (type === 'endGroup') return void groups.pop()
+    if (type === 'clear') {
+      groups = []
+      pushLog(
+        { level: 'info', source: 'console', text: '网页执行了 console.clear()，这里已显示的日志仍然保留' },
+        { time: params.timestamp, text: type }
+      )
+      return
+    }
+    const args = (params.args as RemoteObj[] | undefined) ?? []
+    const frames =
+      (params.stackTrace as { callFrames?: { url: string; lineNumber: number }[] } | undefined)?.callFrames ??
+      []
+    // 「自动抓取」包了一层 console，跳过它才是真正打印日志的位置。
+    const frame = frames.find((item) => item.url !== pageScript)
+    const isGroup = type === 'startGroup' || type === 'startGroupCollapsed'
+    const pushed = pushArgs(
+      {
+        level: mapLevel(type),
+        source: 'console',
+        url: frame?.url ? toPlace(frame.url, frame.lineNumber + 1) : undefined,
+        ...(groups.length && { groups: [...groups] }),
+        ...(isGroup && { group: type === 'startGroup' ? 'open' : 'collapsed' })
+      },
+      args,
+      params.timestamp
     )
+    if (isGroup) groups.push(pushed.seq)
+    if (frames.length && !frame)
+      lost.push({
+        seq: pushed.seq,
+        time: Number(params.timestamp),
+        context: Number(params.executionContextId)
+      })
+    if (type !== 'table') return
+    const from = session
+    void readTable(sendCdp, args).then((table) => {
+      if (table && from === session) patchLog(pushed.seq, { table })
+    })
   }
 
   const describeArgs = (args: RemoteObj[]) => {
     const parts = toParts(args, session)
-    return { text: joinParts(parts), ...(parts.some((part) => part.id) && { parts }) }
+    return { text: joinParts(parts), ...(parts.some((part) => part.id || part.style) && { parts }) }
   }
 
   const ensureForward = async (adb: string, serial: string, socket: string) => {
@@ -278,7 +435,7 @@ const createUsbInspector = (options: {
       ws.send(JSON.stringify({ id, method, params }))
     })
 
-  const useShell = (adb: string, serial: string, role: 'touch' | 'screen') => {
+  const useShell = (adb: string, serial: string, role: 'touch' | 'screen' | 'front') => {
     const key = role + '::' + serial
     const shell = shells.get(key) ?? createPhoneShell({ adb, serial })
     shells.set(key, shell)
@@ -308,6 +465,8 @@ const createUsbInspector = (options: {
     trace?.close()
     trace = undefined
     isLive = false
+    groups = []
+    lost = []
     for (const waiter of pending.values()) {
       clearTimeout(waiter.timer)
       waiter.reject(problem('CLOSED', '手机调试会话已断开。'))
@@ -330,27 +489,44 @@ const createUsbInspector = (options: {
     }
   }
 
-  const detach = async () => {
-    // 作废还没完成的网页接入，否则它稍后会把画面切回网页。
+  /** 只断开网页，手机画面继续显示。 */
+  const detachPage = () => {
+    // 作废还没完成的网页接入，否则它稍后会重新接上。
     attachToken++
-    stopMirror()
     stopCdp()
-    current = {
-      ...current,
-      mode: 'off',
-      socket: null,
-      targetId: null,
-      title: '',
-      url: ''
-    }
+    current = { ...current, mode: 'off', socket: null, targetId: null, title: '', url: '' }
     emitState()
   }
 
-  /** 扫描手机上所有已开放 DevTools 的 Chrome / Edge / Debug WebView 标签页。 */
-  const listTargets = async (serial: string): Promise<UsbInspectTarget[]> => {
+  /** 只停止手机画面，已接入的网页不受影响。 */
+  const stopScreen = () => {
+    stopMirror()
+    current = { ...current, isMirroring: false }
+    emitState()
+  }
+
+  const detach = async () => {
+    stopScreen()
+    detachPage()
+  }
+
+  /**
+   * 扫描手机上所有已开放 DevTools 的 Chrome / Edge / Debug WebView 标签页。
+   * isWanted 用来跳过无关的浏览器，后台浏览器可能不响应，逐个等待会很慢。
+   */
+  const listTargets = async (
+    serial: string,
+    isWanted?: (socket: string) => Promise<boolean>
+  ): Promise<UsbInspectTarget[]> => {
     const adb = await options.getAdb()
     const unix = await runAdbText(adb, ['-s', serial, 'shell', 'cat /proc/net/unix'], 6000).catch(() => '')
-    const sockets = parseDevToolsSockets(unix)
+    const sockets: string[] = []
+    for (const socket of parseDevToolsSockets(unix))
+      if (!isWanted || (await isWanted(socket))) sockets.push(socket)
+    return readTargets(adb, serial, sockets)
+  }
+
+  const readTargets = async (adb: string, serial: string, sockets: string[]) => {
     const results: UsbInspectTarget[] = []
     for (const socket of sockets) {
       try {
@@ -389,7 +565,8 @@ const createUsbInspector = (options: {
             browser,
             title: String(rec.title ?? '') || String(rec.url ?? '未命名页面'),
             url: String(rec.url ?? ''),
-            wsUrl
+            wsUrl,
+            view: parseView(rec.description)
           })
         }
       } catch {
@@ -399,7 +576,48 @@ const createUsbInspector = (options: {
     return results
   }
 
-  /** 接入手机 Chrome / WebView 页面：同步实时 Screencast 画面、控制台打印与明文网络请求。 */
+  /** 调试通道所属的 App。通道名里带进程号，查过一次就不会变。 */
+  const socketApps = new Map<string, string>()
+
+  /** 手机前台的 App 和它正在显示的网页，在桌面时返回空。 */
+  const readFront = async (serial: string): Promise<PhoneFront | undefined> => {
+    const adb = await options.getAdb()
+    const text = await useShell(adb, serial, 'front').run(
+      "dumpsys activity activities | grep -E 'ResumedActivity'; grep -a devtools_remote /proc/net/unix"
+    )
+    const app = parseFrontApp(text)
+    if (!app) return
+
+    const sockets: string[] = []
+    for (const socket of parseDevToolsSockets(text)) {
+      const key = serial + '::' + socket
+      const owner =
+        socketApps.get(key) ?? (await getSocketPackage((args) => runAdbText(adb, args, 3000), serial, socket))
+      if (owner) socketApps.set(key, owner)
+      if (owner === app.id) sockets.push(socket)
+    }
+
+    const pages = await readTargets(adb, serial, sockets)
+    // 已接入的网页还在显示时，不用再逐个询问其他标签页。
+    const attached = pages.find((item) => item.socket === current.socket && item.id === current.targetId)
+    const isSame = attached && (attached.view?.visible ?? (await isPageVisible(attached.wsUrl)))
+    if (!isSame)
+      await Promise.all(
+        pages.map(async (item) => {
+          item.view ??= { visible: await isPageVisible(item.wsUrl) }
+        })
+      )
+    const page = isSame ? attached : pickVisible(pages)
+    return {
+      app: app.id,
+      name: app.name,
+      canDebug: sockets.length > 0,
+      socket: page?.socket,
+      targetId: page?.id
+    }
+  }
+
+  /** 接入手机 Chrome / WebView 页面：同步控制台打印与明文网络请求，不影响手机画面。 */
   const attachPage = async (input: {
     serial: string
     socket: string
@@ -407,10 +625,13 @@ const createUsbInspector = (options: {
     captureNetwork?: boolean
   }) => {
     const token = ++attachToken
-    stopMirror()
     stopCdp()
+    if (current.isMirroring && current.serial !== input.serial) stopScreen()
     const adb = await options.getAdb()
-    const targets = await listTargets(input.serial)
+    const targets = await listTargets(
+      input.serial,
+      input.socket ? async (socket) => socket === input.socket : undefined
+    )
     if (token !== attachToken) return { state: { ...current }, logs: [...logs] }
     const chosen =
       targets.find((item) => item.socket === input.socket && item.id === input.targetId) ??
@@ -443,21 +664,22 @@ const createUsbInspector = (options: {
       return { state: { ...current }, logs: [...logs] }
     }
     ws = socket
+    pageUrl = chosen.wsUrl
     session++
     const captureNetwork = input.captureNetwork ?? current.captureNetwork
+    area = undefined
     current = {
+      ...current,
       mode: 'cdp',
       serial: input.serial,
       socket: chosen.socket,
       targetId: chosen.id,
       title: chosen.title,
       url: chosen.url,
-      captureNetwork,
-      width: 390,
-      height: 844
+      captureNetwork
     }
 
-    // 复用托管浏览器的网络记录器，让手机 Chrome 的明文请求直接汇入「网络请求」
+    // 复用托管浏览器的网络记录器，让手机 Chrome 的明文请求直接汇入「网络抓取」
     const sendRecorder = (method: string, params?: Record<string, unknown>) => sendCdp(method, params)
     recorder = createRecorder(options.capture, sendRecorder, notes, 'usb')
     trace = options.traces.open({
@@ -476,35 +698,6 @@ const createUsbInspector = (options: {
         ws === socket ? sendCdp(method, params) : Promise.reject(problem('CLOSED', '手机调试会话已断开。')),
       note: (networkId, text) => recorder?.note(networkId, text)
     })
-
-    const pushSnapshotFrame = async () => {
-      if (current.mode !== 'cdp' || ws?.readyState !== WebSocket.OPEN) return
-      try {
-        const [metrics, shot] = await Promise.all([
-          sendCdp<{ cssLayoutViewport?: { clientWidth?: number; clientHeight?: number } }>(
-            'Page.getLayoutMetrics',
-            {},
-            4000
-          ).catch(() => undefined),
-          sendCdp<{ data?: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 75 }, 5000)
-        ])
-        if (metrics?.cssLayoutViewport?.clientWidth && metrics.cssLayoutViewport.clientHeight) {
-          current.width = Math.round(metrics.cssLayoutViewport.clientWidth)
-          current.height = Math.round(metrics.cssLayoutViewport.clientHeight)
-        }
-        if (shot?.data) {
-          options.onEvent({
-            type: 'frame',
-            mode: 'cdp',
-            data: 'data:image/jpeg;base64,' + shot.data,
-            width: current.width,
-            height: current.height
-          })
-        }
-      } catch {
-        // 忽略瞬时截帧失败，交由 Screencast 持续推送
-      }
-    }
 
     socket.onmessage = (event) => {
       let msg: {
@@ -533,40 +726,28 @@ const createUsbInspector = (options: {
       if (!method) return
       port.handle(method, params)
       if (method === 'Page.screencastFrame') {
-        const sessionId = Number(params.sessionId)
-        const meta = (params.metadata ?? {}) as { deviceWidth?: number; deviceHeight?: number }
-        if (meta.deviceWidth && meta.deviceHeight) {
-          current.width = Math.round(meta.deviceWidth)
-          current.height = Math.round(meta.deviceHeight)
-        }
-        if (Number.isFinite(sessionId)) {
-          void sendCdp('Page.screencastFrameAck', { sessionId }).catch(() => undefined)
-        }
-        if (typeof params.data === 'string') {
-          options.onEvent({
-            type: 'frame',
-            mode: 'cdp',
-            data: 'data:image/jpeg;base64,' + params.data,
-            width: current.width,
-            height: current.height
-          })
-        }
+        const { offsetTop, deviceWidth, deviceHeight } = (params.metadata ?? {}) as Partial<FrameMeta>
+        onFrame?.({
+          offsetTop: offsetTop ?? 0,
+          deviceWidth: deviceWidth ?? 0,
+          deviceHeight: deviceHeight ?? 0
+        })
         return
       }
       if (method === 'Runtime.consoleAPICalled') {
-        const args = (params.args as RemoteObj[] | undefined) ?? []
-        const frame = (
-          params.stackTrace as { callFrames?: { url?: string; lineNumber?: number }[] } | undefined
-        )?.callFrames?.[0]
-        pushArgs(
-          {
-            level: mapLevel(String(params.type ?? 'log')),
-            source: 'console',
-            url: frame?.url ? frame.url.split('?')[0] + ':' + ((frame.lineNumber ?? 0) + 1) : undefined
-          },
-          args,
-          params.timestamp
-        )
+        handleConsole(params)
+        return
+      }
+      if (method === 'Runtime.executionContextsCleared') {
+        groups = []
+        return
+      }
+      if (method === 'Runtime.inspectRequested') {
+        const { hints, object } = params as { hints?: { copyToClipboard?: boolean }; object?: RemoteObj }
+        if (hints?.copyToClipboard && object)
+          void readCopy(sendCdp, object)
+            .then((text) => options.onEvent({ type: 'copy', text }))
+            .catch(() => undefined)
         return
       }
       if (method === 'Runtime.exceptionThrown') {
@@ -615,10 +796,6 @@ const createUsbInspector = (options: {
         }
         return
       }
-      if (method === 'Page.loadEventFired') {
-        void pushSnapshotFrame()
-        return
-      }
       if (method === 'Fetch.requestPaused') {
         void interceptor.handle(params as unknown as Paused)
         return
@@ -649,14 +826,8 @@ const createUsbInspector = (options: {
       ])
       if (token !== attachToken) return { state: { ...current }, logs: [...logs] }
       isLive = true
+      if (lost.length) void findPlaces()
       await sendCdp('Page.bringToFront').catch(() => undefined)
-      await sendCdp('Page.startScreencast', {
-        format: 'jpeg',
-        quality: 75,
-        maxWidth: 480,
-        maxHeight: 960,
-        everyNthFrame: 1
-      }).catch(() => undefined)
 
       // 读取一次最新标题与网址
       const info = await sendCdp<{ result?: { value?: { title?: string; url?: string } } }>(
@@ -673,8 +844,6 @@ const createUsbInspector = (options: {
       }
       await port.join()
       emitState()
-      // 静态页面可能不会立刻触发重绘，主动补推首帧画面
-      await pushSnapshotFrame()
       void runAdbText(adb, ['-s', input.serial, 'get-state'], 2000).catch(() => undefined)
     } catch {
       if (token !== attachToken) return { state: { ...current }, logs: [...logs] }
@@ -682,27 +851,18 @@ const createUsbInspector = (options: {
     return { state: { ...current }, logs: [...logs] }
   }
 
-  /** 启动整机实时画面（用于手机不在 Chrome 中时预览并反控整个手机屏幕）。 */
+  /** 开始显示手机画面。已接入同一台手机的网页时继续保持。 */
   const startScreenMirror = async (serial: string) => {
-    if (screen && current.mode === 'screen' && current.serial === serial) {
+    if (screen && current.isMirroring && current.serial === serial) {
       screen.restart()
       return { state: { ...current }, logs: [...logs] }
     }
-    attachToken++
     stopMirror()
-    stopCdp()
+    if (current.mode === 'cdp' && current.serial !== serial) detachPage()
     const token = mirrorToken
     const adb = await options.getAdb()
     if (token !== mirrorToken) return { state: { ...current }, logs: [...logs] }
-    current = {
-      ...current,
-      mode: 'screen',
-      serial,
-      socket: null,
-      targetId: null,
-      title: '整机画面',
-      url: ''
-    }
+    current = { ...current, isMirroring: true, serial }
     const next = createPhoneScreen({
       adb,
       serial,
@@ -717,15 +877,12 @@ const createUsbInspector = (options: {
       onImage: (png) =>
         options.onEvent({
           type: 'frame',
-          mode: 'screen',
           data: 'data:image/png;base64,' + png.toString('base64'),
           width: current.width,
           height: current.height
         }),
       onError: (message) => {
-        stopMirror()
-        current = { ...current, mode: 'off' }
-        emitState()
+        stopScreen()
         options.onEvent({ type: 'error', message })
       }
     })
@@ -733,22 +890,22 @@ const createUsbInspector = (options: {
     try {
       await next.start()
     } catch (error) {
-      if (screen === next) {
-        stopMirror()
-        current = { ...current, mode: 'off' }
-        emitState()
-      }
+      if (screen === next) stopScreen()
       throw error
     }
     return { state: { ...current }, logs: [...logs] }
   }
 
   /** 由手机浏览器在新标签页打开网址。adb shell 会在手机端再次解析参数，网址必须整体加引号。 */
-  const openUrl = async (serial: string, url: string) => {
+  const openUrl = async (serial: string, url: string, browser?: string) => {
     const adb = await options.getAdb()
     const quoted = quoteShell(url)
     const view = ['-a', 'android.intent.action.VIEW', '-d', quoted]
     const start = ['-s', serial, 'shell', 'am', 'start']
+    if (browser) {
+      await runAdbText(adb, [...start, ...view, '-p', browser], 6000)
+      return
+    }
     await runAdbText(
       adb,
       [...start, '-n', 'com.android.chrome/com.google.android.apps.chrome.Main', ...view],
@@ -756,15 +913,53 @@ const createUsbInspector = (options: {
     ).catch(() => runAdbText(adb, [...start, ...view], 6000))
   }
 
-  /** 在手机 Chrome 中打开指定网址（如未连接则自动拉起 Chrome）。 */
+  /**
+   * 用指定的浏览器打开网址并接入调试。已经在调试这个浏览器时直接在当前网页跳转。
+   * 有些浏览器不开放网页调试，页面照常打开，返回 false。
+   */
+  const openIn = async (serial: string, rawUrl: string, browser: string) => {
+    const url = completeUrl(rawUrl.trim())
+    const adb = await options.getAdb()
+    const packages = new Map<string, Promise<string>>()
+    const getPackage = (socket: string) => {
+      const known =
+        packages.get(socket) ?? getSocketPackage((args) => runAdbText(adb, args, 3000), serial, socket)
+      packages.set(socket, known)
+      return known
+    }
+    const isOwn = async (socket: string) => (await getPackage(socket)) === browser
+    const listOwn = () => listTargets(serial, isOwn)
+    if (current.mode === 'cdp' && current.socket && (await isOwn(current.socket))) {
+      await navigate(serial, url)
+      return true
+    }
+    const before = new Map((await listOwn()).map((item) => [item.id, item.url]))
+    await openUrl(serial, url, browser)
+    const host = URL.parse(url)?.host
+    const deadline = Date.now() + openWaitMs
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      // 浏览器可能新开标签页，也可能在原来的标签页里跳转。
+      const found = (await listOwn()).find(
+        (item) => before.get(item.id) !== item.url && URL.parse(item.url)?.host === host
+      )
+      if (!found) continue
+      await attachPage({
+        serial,
+        socket: found.socket,
+        targetId: found.id,
+        captureNetwork: current.captureNetwork
+      })
+      return true
+    }
+    return false
+  }
+
+  /** 在当前网页跳转，未接入网页时打开手机 Chrome。 */
   const navigate = async (serial: string, rawUrl: string) => {
     const trimmed = rawUrl.trim()
     if (!trimmed) return
-    const targetUrl = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
-      ? trimmed
-      : (/^(localhost|127\.0\.0\.1|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(\/|$)/i.test(trimmed)
-          ? 'http://'
-          : 'https://') + trimmed
+    const targetUrl = completeUrl(trimmed)
     if (current.mode === 'cdp' && ws?.readyState === WebSocket.OPEN) {
       await sendCdp('Page.navigate', { url: targetUrl })
       current.url = targetUrl
@@ -788,16 +983,7 @@ const createUsbInspector = (options: {
       throw problem('NOT_ATTACHED', '请先选中一个手机 Chrome / WebView 网页标签页再执行 JS。')
     }
     pushLog({ level: 'command', source: 'eval', text: code })
-    const reply = await sendCdp<{
-      result?: RemoteObj
-      exceptionDetails?: { text?: string; exception?: RemoteObj }
-    }>('Runtime.evaluate', {
-      expression: code,
-      awaitPromise: true,
-      generatePreview: true,
-      objectGroup: 'console',
-      userGesture: true
-    })
+    const reply = await runCode(sendCdp, code)
     if (reply.exceptionDetails) {
       const error = reply.exceptionDetails.exception
         ? describeArgs([reply.exceptionDetails.exception])
@@ -809,6 +995,124 @@ const createUsbInspector = (options: {
     pushLog({ level: 'result', source: 'eval', ...result })
     return { value: result.text }
   }
+
+  type View = { pageX: number; pageY: number; offsetX: number; offsetY: number; scale: number }
+
+  type FrameMeta = { offsetTop: number; deviceWidth: number; deviceHeight: number }
+  let onFrame: ((meta: FrameMeta) => void) | undefined
+  let area: { at: number; value: Promise<PageArea> } | undefined
+
+  /** 浏览器会在录屏的首帧里报告顶部工具栏占了多高，滚动后工具栏收起时会变成 0。 */
+  const readFrameMeta = async () => {
+    try {
+      return await new Promise<FrameMeta>((resolve, reject) => {
+        const timer = setTimeout(() => reject(problem('CDP_TIMEOUT', '没有读到网页的位置。')), 1500)
+        onFrame = (meta) => {
+          clearTimeout(timer)
+          resolve(meta)
+        }
+        sendCdp('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 64, maxHeight: 64 }).catch(
+          reject
+        )
+      })
+    } finally {
+      onFrame = undefined
+      void sendCdp('Page.stopScreencast').catch(() => undefined)
+    }
+  }
+
+  /** App 会报告网页的准确位置。浏览器不报告，用状态栏和工具栏的高度推算。 */
+  const loadArea = async (): Promise<PageArea> => {
+    const { serial, socket, targetId, width } = current
+    if (!serial || !socket) throw problem('NOT_ATTACHED', '尚未接入手机网页。')
+    const adb = await options.getAdb()
+    const [targets, ratio] = await Promise.all([
+      readTargets(adb, serial, [socket]),
+      sendCdp<{ result: { value: number } }>('Runtime.evaluate', { expression: 'devicePixelRatio' })
+    ])
+    const scale = ratio.result.value
+    const view = targets.find((item) => item.id === targetId)?.view
+    if (view?.width && view.height)
+      return { x: view.screenX ?? 0, y: view.screenY ?? 0, width: view.width, height: view.height, scale }
+    const [meta, text] = await Promise.all([
+      readFrameMeta(),
+      useShell(adb, serial, 'front').run('dumpsys window displays | grep type=statusBars')
+    ])
+    return {
+      x: 0,
+      y: parseStatusBar(text, width) + meta.offsetTop * scale,
+      width: meta.deviceWidth * scale,
+      height: meta.deviceHeight * scale,
+      scale
+    }
+  }
+
+  /** 工具栏收起、键盘弹出都会改变网页的位置，只短暂缓存。 */
+  const readArea = () => {
+    if (!area || Date.now() - area.at > 1000) area = { at: Date.now(), value: loadArea() }
+    return area.value
+  }
+
+  /** 屏幕坐标换算成网页坐标，不在网页范围内时返回空。 */
+  const toPage = async (x: number, y: number) => {
+    const place = await readArea()
+    const isInside = x >= place.x && x < place.x + place.width && y >= place.y && y < place.y + place.height
+    return isInside ? { x: (x - place.x) / place.scale, y: (y - place.y) / place.scale, place } : undefined
+  }
+
+  /** 手机画面某个位置上的节点。网页坐标不含页面滚动和双指缩放，要再换算一次。 */
+  const findNode = async (screenX: number, screenY: number) => {
+    const point = await toPage(screenX, screenY)
+    if (!point) throw problem('OUTSIDE_PAGE', '这里不是网页内容，请在网页范围内选择。')
+    const { cssVisualViewport: view } = await sendCdp<{ cssVisualViewport: View }>('Page.getLayoutMetrics')
+    const { backendNodeId: id } = await sendCdp<{ backendNodeId: number }>('DOM.getNodeForLocation', {
+      x: Math.floor(view.pageX + point.x / view.scale),
+      y: Math.floor(view.pageY + point.y / view.scale)
+    })
+    return { id, view, place: point.place }
+  }
+
+  /** 节点的名称和在画面上的位置，没有显示区域的节点返回空。 */
+  const describeNode = async (x: number, y: number): Promise<PhoneNode | undefined> => {
+    if (!isAttached()) return
+    const { id: backendNodeId, view, place: page } = await findNode(x, y)
+    const [box, info] = await Promise.all([
+      sendCdp<{
+        model: Record<'margin' | 'border' | 'padding' | 'content', number[]> & {
+          width: number
+          height: number
+        }
+      }>('DOM.getBoxModel', { backendNodeId }),
+      sendCdp<{ node: { localName: string; nodeName: string; attributes?: string[] } }>('DOM.describeNode', {
+        backendNodeId
+      })
+    ])
+    const { model } = box
+    const { localName, nodeName, attributes = [] } = info.node
+    const read = (key: string) => {
+      const index = attributes.findIndex((item, at) => at % 2 === 0 && item === key)
+      return index < 0 ? '' : attributes[index + 1].trim()
+    }
+    const id = read('id')
+    const classes = read('class').split(/\s+/).filter(Boolean)
+    const place = (quad: number[]) =>
+      quad.map((value, index) =>
+        index % 2
+          ? page.y + (value - view.offsetY) * view.scale * page.scale
+          : page.x + (value - view.offsetX) * view.scale * page.scale
+      )
+    return {
+      name: (localName || nodeName) + (id && '#' + id) + classes.map((item) => '.' + item).join(''),
+      width: model.width,
+      height: model.height,
+      margin: place(model.margin),
+      border: place(model.border),
+      padding: place(model.padding),
+      content: place(model.content)
+    }
+  }
+
+  const isAttached = () => current.mode === 'cdp' && ws?.readyState === WebSocket.OPEN
 
   /** 只接受本次接入产生的对象编号。 */
   const openObject = async <T>(id: string, read: (objectId: string) => Promise<T>) => {
@@ -823,42 +1127,44 @@ const createUsbInspector = (options: {
     })
   }
 
-  /** 把电脑预览区上的手指按下、移动、抬起和滚轮实时转发到手机。 */
+  /** 不允许电脑操作屏幕的手机 */
+  const deniedInputs = new Set<string>()
+
+  /** 手机不允许操作屏幕时，改由网页调试通道操作，只对网页有效。 */
+  const touchPage = async (
+    kind: 'down' | 'move' | 'up' | 'cancel' | 'back' | 'home',
+    x: number,
+    y: number
+  ) => {
+    if (!isAttached() || kind === 'home') return false
+    if (kind === 'back') {
+      await sendCdp('Runtime.evaluate', { expression: 'history.back()' }).catch(() => undefined)
+      return true
+    }
+    const point = await toPage(x, y).catch(() => undefined)
+    if (!point && kind === 'down') return false
+    const types = { down: 'mousePressed', move: 'mouseMoved', up: 'mouseReleased', cancel: 'mouseReleased' }
+    if (point)
+      await sendCdp('Input.emulateTouchFromMouseEvent', {
+        type: types[kind],
+        button: 'left',
+        ...(kind !== 'move' && { clickCount: 1 }),
+        x: Math.round(point.x),
+        y: Math.round(point.y)
+      })
+    return true
+  }
+
+  /** 把电脑预览区上的手指按下、移动、抬起和按键实时转发到手机，坐标是屏幕像素。 */
   const sendInput = async (input: {
     serial: string
-    kind: 'down' | 'move' | 'up' | 'cancel' | 'wheel' | 'back' | 'home'
+    kind: 'down' | 'move' | 'up' | 'cancel' | 'back' | 'home'
     x?: number
     y?: number
-    deltaX?: number
-    deltaY?: number
   }) => {
-    const { kind } = input
+    const { serial, kind } = input
     const x = Math.round(input.x ?? 0)
     const y = Math.round(input.y ?? 0)
-    const merge = kind === 'move'
-    if (current.mode === 'cdp' && ws?.readyState === WebSocket.OPEN && kind !== 'home') {
-      if (kind === 'back') {
-        await sendCdp('Runtime.evaluate', { expression: 'history.back()' }).catch(() => undefined)
-        return
-      }
-      const mouse =
-        kind === 'wheel'
-          ? {
-              type: 'mouseWheel',
-              button: 'none',
-              deltaX: Math.round(input.deltaX ?? 0),
-              deltaY: Math.round(input.deltaY ?? 0)
-            }
-          : kind === 'move'
-            ? { type: 'mouseMoved', button: 'left' }
-            : { type: kind === 'down' ? 'mousePressed' : 'mouseReleased', button: 'left', clickCount: 1 }
-      await pushInput({
-        merge,
-        run: () => sendCdp('Input.emulateTouchFromMouseEvent', { ...mouse, x, y })
-      })
-      return
-    }
-    if (kind === 'wheel') return
     const command =
       kind === 'back'
         ? 'input keyevent 4'
@@ -866,17 +1172,22 @@ const createUsbInspector = (options: {
           ? 'input keyevent 3'
           : `input motionevent ${kind.toUpperCase()} ${x} ${y}`
     await pushInput({
-      merge,
+      merge: kind === 'move',
       run: async () => {
+        if (deniedInputs.has(serial) && (await touchPage(kind, x, y))) return
         // 查找 adb 要几十毫秒，通道已建立时直接使用，否则拖动会跟不上手。
-        const shell =
-          shells.get('touch::' + input.serial) ?? useShell(await options.getAdb(), input.serial, 'touch')
+        const shell = shells.get('touch::' + serial) ?? useShell(await options.getAdb(), serial, 'touch')
         const reply = await shell.run(command)
-        if (/SecurityException|INJECT_EVENTS/.test(reply))
-          throw problem(
-            'INPUT_DENIED',
-            '手机不允许电脑操作屏幕。请在开发者选项中打开「USB 调试（安全设置）」，再重新连接。'
-          )
+        if (!/SecurityException|INJECT_EVENTS/.test(reply)) {
+          deniedInputs.delete(serial)
+          return
+        }
+        deniedInputs.add(serial)
+        if (await touchPage(kind, x, y)) return
+        throw problem(
+          'INPUT_DENIED',
+          '手机不允许电脑操作屏幕。请在开发者选项中打开「USB 调试（安全设置）」，再重新连接。'
+        )
       }
     })
   }
@@ -905,11 +1216,11 @@ const createUsbInspector = (options: {
     await Promise.all([clearForwards(), closeShells()])
   }
 
-  /** 断开指定手机的网页调试并移除端口转发，不影响代理和其他手机。 */
+  /** 断开指定手机的网页调试并移除端口转发，不影响画面、代理和其他手机。 */
   const release = async (serial: string) => {
-    if (current.serial === serial && current.mode === 'cdp') await detach()
+    if (current.serial === serial && current.mode === 'cdp') detachPage()
     await clearForwards(serial)
-    if (current.serial !== serial || current.mode === 'off') await closeShells(serial)
+    if (current.serial !== serial || !current.isMirroring) await closeShells(serial)
   }
 
   return {
@@ -922,11 +1233,14 @@ const createUsbInspector = (options: {
     get isActive() {
       return forwards.size > 0 || shells.size > 0
     },
-    listTargets,
+    listTargets: (serial: string) => listTargets(serial),
+    readFront,
     attachPage,
     startScreenMirror,
+    stopScreen,
     detach,
     navigate,
+    openIn,
     reload,
     evalCode,
     readProps: (id: string, range?: ConsoleValue['range']) =>
@@ -934,11 +1248,16 @@ const createUsbInspector = (options: {
     readGetter: (id: string, getter: string) =>
       openObject(id, (objectId) => readGetter(sendCdp, session, objectId, getter)),
     sendInput,
+    findNode,
+    describeNode,
     clearConsole,
     setCaptureNetwork,
     dispose,
     get state() {
       return { ...current }
+    },
+    get pageUrl() {
+      return isAttached() ? pageUrl : ''
     },
     get logs() {
       return [...logs]
@@ -948,4 +1267,4 @@ const createUsbInspector = (options: {
 
 export type UsbInspector = ReturnType<typeof createUsbInspector>
 export type { UsbInspectTarget, UsbConsoleEntry, UsbInspectState, UsbInspectEvent }
-export { createUsbInspector, parseDevToolsSockets, pickPng }
+export { createUsbInspector, parseDevToolsSockets, parseStatusBar, pickPng }

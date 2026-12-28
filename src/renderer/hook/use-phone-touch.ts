@@ -2,9 +2,7 @@
 import { onBeforeUnmount } from 'vue'
 
 type Point = { x: number; y: number }
-type Input =
-  | ({ inputKind: 'down' | 'move' | 'up' | 'cancel' } & Point)
-  | ({ inputKind: 'wheel'; deltaX: number; deltaY: number } & Point)
+type Input = { inputKind: 'down' | 'move' | 'up' | 'cancel' } & Point
 
 /** 停止滚动多久后抬起手指 */
 const wheelIdleMs = 120
@@ -14,8 +12,6 @@ const holdMs = 500
 
 const usePhoneTouch = (options: {
   size: () => { width: number; height: number }
-  /** 网页模式支持滚轮事件，整机画面只能用手指拖动代替 */
-  hasWheel: () => boolean
   send: (input: Input) => void
   /** 一次完整的操作，时间取手指按下的时刻 */
   onAction?: (label: '点击' | '长按' | '滑动', at: number) => void
@@ -94,10 +90,6 @@ const usePhoneTouch = (options: {
     const unit = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 400 : 1
     const deltaX = -event.deltaX * unit
     const deltaY = -event.deltaY * unit
-    if (options.hasWheel()) {
-      options.send({ inputKind: 'wheel', x: point.x, y: point.y, deltaX, deltaY })
-      return
-    }
     // 起点避开屏幕边缘，否则会触发系统的返回、通知栏等手势。
     const { width, height } = options.size()
     const clamp = (value: number, max: number) =>

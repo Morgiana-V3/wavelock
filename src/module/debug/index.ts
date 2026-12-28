@@ -68,9 +68,8 @@ const debugInput = z.discriminatedUnion('kind', [
     highlight: z.int().min(-1).max(299).optional(),
     clear: z.boolean().optional()
   }),
-  /** 读取控制台，after 之后没有新日志时只返回页面状态。 */
+  /** 读取经过代理的网页日志，after 之后没有新日志时只返回页面状态。 */
   z.object({ kind: z.literal('console'), after: z.int().nonnegative().optional() }),
-  z.object({ kind: z.literal('consoleClear') }),
   z.object({ kind: z.literal('usbStatus') }),
   z.object({ kind: z.literal('usbAdb'), clear: z.boolean().optional() }),
   z.object({
@@ -82,6 +81,18 @@ const debugInput = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('usbDisconnect') }),
   z.object({ kind: z.literal('usbCert'), serial: z.string().min(1).max(128) }),
+  z.object({ kind: z.literal('usbBrowsers'), serial: z.string().min(1).max(128) }),
+  z.object({
+    kind: z.literal('usbCertCheck'),
+    serial: z.string().min(1).max(128),
+    browser: z
+      .string()
+      .max(256)
+      .regex(/^[A-Za-z][\w.]*$/)
+      .optional()
+  }),
+  z.object({ kind: z.literal('usbCertState') }),
+  z.object({ kind: z.literal('usbCertStop') }),
   z.object({ kind: z.literal('usbTargets'), serial: z.string().min(1).max(128) }),
   z.object({
     kind: z.literal('usbAttach'),
@@ -91,8 +102,22 @@ const debugInput = z.discriminatedUnion('kind', [
     captureNetwork: z.boolean().optional()
   }),
   z.object({ kind: z.literal('usbScreen'), serial: z.string().min(1).max(128) }),
+  /** 只停止画面，已接入的网页不受影响 */
+  z.object({ kind: z.literal('usbScreenStop') }),
   z.object({ kind: z.literal('usbDetach') }),
-  z.object({ kind: z.literal('usbNavigate'), serial: z.string().min(1).max(128), url: z.string().max(4096) }),
+  /** 手机前台的 App 和它正在显示的网页 */
+  z.object({ kind: z.literal('usbFront'), serial: z.string().min(1).max(128) }),
+  /** 指定 browser 时用这个浏览器打开并接入调试，否则在当前网页跳转。 */
+  z.object({
+    kind: z.literal('usbNavigate'),
+    serial: z.string().min(1).max(128),
+    url: z.string().max(4096),
+    browser: z
+      .string()
+      .max(256)
+      .regex(/^[A-Za-z][\w.]*$/)
+      .optional()
+  }),
   z.object({ kind: z.literal('usbReload') }),
   z.object({
     kind: z.literal('usbProps'),
@@ -105,13 +130,29 @@ const debugInput = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('usbInput'),
     serial: z.string().min(1).max(128),
-    inputKind: z.enum(['down', 'move', 'up', 'cancel', 'wheel', 'back', 'home']),
+    inputKind: z.enum(['down', 'move', 'up', 'cancel', 'back', 'home']),
     x: z.number().optional(),
-    y: z.number().optional(),
-    deltaX: z.number().optional(),
-    deltaY: z.number().optional()
+    y: z.number().optional()
   }),
   z.object({ kind: z.literal('usbConsoleClear') }),
+  /** 在指定位置显示手机网页的开发者工具，不传位置时隐藏 */
+  z.object({
+    kind: z.literal('usbDevTools'),
+    isDark: z.boolean().optional(),
+    bounds: z
+      .object({
+        x: z.int().min(0).max(16384),
+        y: z.int().min(0).max(16384),
+        width: z.int().min(1).max(16384),
+        height: z.int().min(1).max(16384)
+      })
+      .optional()
+  }),
+  z.object({ kind: z.literal('usbDevToolsStill') }),
+  /** 手机画面某个位置上的元素，用来在画面上标出 */
+  z.object({ kind: z.literal('usbNode'), x: z.number(), y: z.number() }),
+  /** 在开发者工具里选中这个位置上的元素 */
+  z.object({ kind: z.literal('usbPick'), x: z.number(), y: z.number() }),
   z.object({ kind: z.literal('usbCaptureNet'), enabled: z.boolean() }),
   z.object({ kind: z.literal('usbInspectState') })
 ])
@@ -143,6 +184,8 @@ type PageState = {
   path?: string
   /** 是否为嵌在其他页面里的框架。 */
   frame?: boolean
+  /** 由 Wi-Fi 手机打开 */
+  isPhone?: boolean
   log?: string
   weinre?: string
   at: number
@@ -169,6 +212,8 @@ type PageLog = {
   page: string
   /** 域名和路径，用来筛选同一个网页 */
   name: string
+  /** 由 Wi-Fi 手机打开的网页 */
+  isPhone?: boolean
 }
 type PageConsole = {
   /** 仍然打开的网页数 */
@@ -204,6 +249,15 @@ type UsbInspectTargetInfo = {
   title: string
   url: string
 }
+/** 手机前台的 App。能调试时带上它正在显示的网页。 */
+type PhoneFront = {
+  app: string
+  name: string
+  /** App 是否开放了网页调试 */
+  canDebug: boolean
+  socket?: string
+  targetId?: string
+}
 /** 控制台里的一个值。带 id 的可以继续展开。 */
 type ConsoleValue = {
   kind: 'string' | 'number' | 'empty' | 'function' | 'object'
@@ -213,6 +267,13 @@ type ConsoleValue = {
   range?: { from: number; to: number; isPart: boolean }
   /** 来自同一个格式化字符串，与相邻内容之间不加空格 */
   isJoined?: boolean
+  /** %c 指定的样式 */
+  style?: string
+}
+type ConsoleTable = {
+  columns: string[]
+  /** 没有这一列的位置为 null */
+  rows: { index: string; cells: (Pick<ConsoleValue, 'kind' | 'text'> | null)[] }[]
 }
 type ConsoleProp = {
   name: string
@@ -231,9 +292,18 @@ type UsbConsoleEntryInfo = {
   /** 含有对象的日志才有，按参数分开保存 */
   parts?: ConsoleValue[]
   url?: string
+  /** 所在分组的序号，由外到内 */
+  groups?: number[]
+  /** 这条日志是一个分组的标题 */
+  group?: 'open' | 'collapsed'
+  /** console.table 的内容 */
+  table?: ConsoleTable
 }
 type UsbInspectStateInfo = {
-  mode: 'off' | 'cdp' | 'screen'
+  /** 是否接入了手机网页 */
+  mode: 'off' | 'cdp'
+  /** 是否正在显示手机画面 */
+  isMirroring: boolean
   serial: string | null
   socket: string | null
   targetId: string | null
@@ -243,26 +313,53 @@ type UsbInspectStateInfo = {
   width: number
   height: number
 }
+/** 手机画面上的一个元素。四个区域各有四个角的坐标，单位与画面尺寸一致。 */
+type PhoneNode = {
+  name: string
+  width: number
+  height: number
+  margin: number[]
+  border: number[]
+  padding: number[]
+  content: number[]
+}
 type UsbInspectEventInfo =
   | { type: 'state'; state: UsbInspectStateInfo }
-  | { type: 'frame'; mode: 'cdp' | 'screen'; data: string; width: number; height: number }
+  | { type: 'frame'; data: string; width: number; height: number }
   | { type: 'video'; start: boolean; key: boolean; codec?: string; data: Uint8Array }
   | { type: 'console'; entry: UsbConsoleEntryInfo }
   | { type: 'consoleClear' }
+  /** 控制台里执行了 copy() */
+  | { type: 'copy'; text: string }
+  /** 开发者工具开始或结束选择元素 */
+  | { type: 'picking'; isPicking: boolean }
   | { type: 'error'; message: string }
+/** results 按 App 保留最近一次结果，最新的在前。 */
+type UsbCertCheckInfo = {
+  url: string
+  results: { app: string; status: 'trusted' | 'untrusted' | 'unknown'; at: number }[]
+}
 type DebugResult = {
+  usbBrowsers?: { id: string; name: string }[]
+  /** 指定的浏览器没有开放网页调试时为 false */
+  usbAttached?: boolean
+  usbCertCheck?: UsbCertCheckInfo
   targets?: Record<string, TargetStatus>
   pages?: PageState[]
   console?: PageConsole
   usb?: UsbStatusInfo
   usbMessage?: string
   usbTargets?: UsbInspectTargetInfo[]
+  /** 手机在桌面时为空 */
+  usbFront?: PhoneFront
   usbInspect?: UsbInspectStateInfo
   usbLogs?: UsbConsoleEntryInfo[]
   usbProps?: ConsoleProp[]
   usbValue?: ConsoleValue
   usbEvalValue?: string
   usbEvalError?: string
+  usbNode?: PhoneNode
+  usbStill?: string
   output?: string
   original?: boolean
   plugins?: string[]
@@ -297,9 +394,13 @@ export type {
   SocketMessage,
   UsbDeviceInfo,
   UsbActiveInfo,
+  UsbCertCheckInfo,
   UsbStatusInfo,
   UsbInspectTargetInfo,
   ConsoleProp,
+  ConsoleTable,
+  PhoneFront,
+  PhoneNode,
   ConsoleValue,
   UsbConsoleEntryInfo,
   UsbInspectStateInfo,

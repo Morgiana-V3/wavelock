@@ -1,4 +1,4 @@
-/** 调试偏好和根证书独立存放。只恢复同一 Windows 用户、同一根证书下明确保存的选择。 */
+/** 调试偏好和根证书独立存放。只恢复同一系统用户、同一根证书下明确保存的选择。 */
 import { rm } from 'node:fs/promises'
 import { z } from 'zod'
 import { file } from '@/main/lib/file'

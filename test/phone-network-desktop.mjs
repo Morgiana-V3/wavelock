@@ -91,9 +91,8 @@ try {
   assert.equal(await count('track-devices'), 0, '没有接入过手机时不应监听')
 
   await page.getByRole('button', { name: '手机调试' }).click()
-  await page.getByRole('button', { name: '整机画面', exact: true }).click()
   const pane = page.getByRole('tab', { name: /^网络/ })
-  assert.equal(await pane.getAttribute('aria-selected'), 'true', '整机画面应直接显示网络')
+  await pane.click()
   await page.locator('.view--phone-network').getByRole('button', { name: '开启 USB 代理' }).click()
   await page.getByRole('button', { name: 'USB 代理 :' + port }).waitFor()
   assert.equal(await count('settings put global http_proxy 127.0.0.1:' + port), 1)

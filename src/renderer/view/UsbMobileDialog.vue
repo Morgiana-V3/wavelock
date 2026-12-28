@@ -31,16 +31,18 @@
         <div class="cmd-card">
           <div class="cmd-label">在 PowerShell 中运行安装命令：</div>
           <div class="cmd-row">
-            <code>winget install Google.PlatformTools</code>
+            <code>{{ adbCommand }}</code>
             <button
               class="mini-btn"
-              @click="copy('winget install Google.PlatformTools', '已复制安装命令')"
+              @click="copy(adbCommand, '已复制安装命令')"
             >
               <Copy :size="13" />
               复制
             </button>
           </div>
-          <p class="cmd-tip">装好后点「重新检测」。如果是手动下载解压的，点「选择 adb.exe」指定位置。</p>
+          <p class="cmd-tip">
+            装好后点「重新检测」。如果是手动下载解压的，点「选择 {{ adbName }}」指定位置。
+          </p>
         </div>
 
         <div class="guide-actions">
@@ -50,7 +52,7 @@
             @click="pickAdb"
           >
             <FolderOpen :size="15" />
-            选择 adb.exe
+            选择 {{ adbName }}
           </button>
           <button
             class="primary-btn"
@@ -98,7 +100,7 @@
             <div class="head-tools">
               <button
                 class="text-btn"
-                data-tip="改用其他位置的 adb.exe"
+                :data-tip="'改用其他位置的 ' + adbName"
                 :disabled="busy"
                 @click="pickAdb"
               >
@@ -235,8 +237,8 @@
           <button
             class="secondary-btn"
             :disabled="busy || !isReady"
-            data-tip="把根证书发送到手机，并打开手机的安装界面"
-            @click="pushCert"
+            data-tip="把根证书放到手机，按步骤安装后可以检查是否生效"
+            @click="isCertOpen = true"
           >
             <FileKey2 :size="15" />
             推送证书到手机
@@ -259,6 +261,11 @@
           </button>
         </div>
       </template>
+      <PhoneCertDialog
+        v-if="isCertOpen"
+        :serial="serial"
+        @close="isCertOpen = false"
+      />
     </section>
   </Dialog>
 </template>
@@ -277,8 +284,10 @@ import {
 } from 'lucide-vue-next'
 import type { UsbDeviceInfo, UsbStatusInfo } from '@/module/debug'
 import Dialog from '@/renderer/component/Dialog.vue'
+import PhoneCertDialog from './PhoneCertDialog.vue'
 import { workbench } from '@/renderer/store/workbench'
 import { copy } from '@/renderer/tool/copy'
+import { adbCommand, adbName } from '@/renderer/tool/platform'
 
 const emit = defineEmits<{ close: [] }>()
 const { state } = workbench
@@ -291,6 +300,7 @@ const syncSystemProxy = ref(false)
 const portsText = ref('')
 const notice = ref('')
 const isError = ref(false)
+const isCertOpen = ref(false)
 
 const selectedDevice = computed(() => usb.value?.devices.find((item) => item.serial === serial.value))
 const isReady = computed(() => selectedDevice.value?.state === 'device')
@@ -386,12 +396,6 @@ const disconnect = async () => {
   notice.value = ''
   const res = await invoke({ kind: 'usbDisconnect' })
   if (res) notice.value = '已断开 USB 代理，手机恢复原来的网络，以后不再自动接入。'
-}
-
-const pushCert = async () => {
-  if (!serial.value) return
-  notice.value = ''
-  await invoke({ kind: 'usbCert', serial: serial.value })
 }
 
 onMounted(() => void refresh())

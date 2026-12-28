@@ -100,7 +100,6 @@ try {
     })
   })
   await page.getByRole('button', { name: '手机调试' }).click()
-  await page.getByRole('button', { name: '整机画面', exact: true }).click()
   const view = page.getByRole('img', { name: '手机实时画面' })
   await view.waitFor()
   await delay(500)
@@ -206,7 +205,7 @@ try {
 
   const active = recorders().filter((pid) => !before.includes(pid))
   assert.equal(active.length, 1, '应只有一个录屏进程')
-  await page.getByRole('button', { name: '网络请求' }).click()
+  await page.getByRole('button', { name: '网络抓取' }).click()
   await until(() => !recorders().some((pid) => active.includes(pid)), '离开页面后录屏没有停止')
   await page.getByRole('button', { name: '手机调试' }).click()
   await view.waitFor()

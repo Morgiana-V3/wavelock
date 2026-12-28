@@ -43,7 +43,7 @@ it.runIf(process.platform === 'win32')(
       '# off.test ' + target,
       'mock.test statusCode://200 resBody://(ok)'
     )
-    const active = await checkTargets(helper, rules, [], 0)
+    const active = await checkTargets({ executable: helper }, rules, [], 0)
     expect(Object.keys(active)).toHaveLength(7)
     for (const rule of rules.slice(0, 6)) expect(active[rule.id]?.state).toBe('ready')
     expect(active[rules[5].id].tip).toContain(target + ' 正在监听，直连失败时自动切换')
@@ -51,7 +51,7 @@ it.runIf(process.platform === 'win32')(
     expect(connections).toBe(0)
     server.close()
     await once(server, 'close')
-    const stopped = await checkTargets(helper, rules, [], 0)
+    const stopped = await checkTargets({ executable: helper }, rules, [], 0)
     expect(stopped[rules[0].id].tip).toContain('端口未监听')
     expect(stopped[rules[0].id].state).toBe('failed')
   }
@@ -59,7 +59,7 @@ it.runIf(process.platform === 'win32')(
 
 it('区分代理回环和无法读取监听状态', async () => {
   const rules = rows('app.test 127.0.0.1:8899', 'dev.test http://localhost:8080')
-  const result = await checkTargets('missing-helper.exe', rules, [], 8899)
+  const result = await checkTargets({ executable: 'missing-helper.exe' }, rules, [], 8899)
   expect(result[rules[0].id].tip).toContain('WAVELOCK 自身')
   expect(result[rules[1].id].state).toBe('unknown')
 })
@@ -79,7 +79,7 @@ it('远端只参考最近的代理转发，忽略过期和未完成的记录，�
     durationMs: 1,
     sizeBytes: 0
   }
-  const check = (...requests: Traffic[]) => checkTargets('', rules, requests, 8899)
+  const check = (...requests: Traffic[]) => checkTargets({ executable: '' }, rules, requests, 8899)
   const result = await check(
     request,
     { ...request, status: null },

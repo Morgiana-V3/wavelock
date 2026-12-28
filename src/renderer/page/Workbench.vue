@@ -43,10 +43,6 @@
           @edit="editRule"
           @requests="(ruleId) => navigate({ panel: 'network', ruleId })"
         />
-        <PageConsole
-          v-show="tab === 'console'"
-          :active="tab === 'console'"
-        />
         <BrowserWorkspace
           v-show="tab === 'browser'"
           surface="embedded"
@@ -136,7 +132,6 @@ import ProxyBar from '@/renderer/view/ProxyBar.vue'
 import ProxySettings from '@/renderer/view/ProxySettings.vue'
 import NetworkBar from '@/renderer/view/NetworkBar.vue'
 import Network from '@/renderer/view/Network.vue'
-import PageConsole from '@/renderer/view/PageConsole.vue'
 import RulePartsDialog from '@/renderer/view/RulePartsDialog.vue'
 import RuleDialog from '@/renderer/view/RuleDialog.vue'
 import RuleList from '@/renderer/view/RuleList.vue'
@@ -173,7 +168,7 @@ const navigate = async (input: Navigation) => {
   else if (panel === 'https') openSites()
   else if (panel === 'certificates') manage()
   else if (panel === 'guide') showGuide.value = true
-  else if (panel === 'console' || panel === 'browser' || panel === 'mobile') tab.value = panel
+  else if (panel === 'browser' || panel === 'mobile') tab.value = panel
   else if (panel === 'network' || panel === 'record' || panel === 'edits') {
     tab.value = 'network'
     await nextTick()

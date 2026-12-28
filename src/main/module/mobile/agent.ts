@@ -489,7 +489,12 @@ const createPhoneAgent = ({ getStatus, inspector, ports, directory }: Options) =
       lastSeq: logs.at(-1)?.seq ?? 0,
       items: items
         .slice(-(input.limit ?? 50))
-        .map(({ serial: _serial, parts: _parts, ...item }) => ({ ...item, text: clip(item.text, 2000) }))
+        .map(
+          ({ serial: _serial, parts: _parts, table: _table, groups: _groups, group: _group, ...item }) => ({
+            ...item,
+            text: clip(item.text, 2000)
+          })
+        )
     }
   }
 

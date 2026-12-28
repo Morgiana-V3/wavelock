@@ -15,7 +15,7 @@
         {{ status }}
       </span>
     </div>
-    <p class="note">当前 Windows 用户 · {{ date }} 到期</p>
+    <p class="note">当前系统用户 · {{ date }} 到期</p>
     <p
       v-if="notice"
       class="notice"
@@ -102,7 +102,11 @@
         </button>
         <Tooltip
           label="手动安装说明"
-          text="打开证书，核对名称和指纹，选「安装证书 → 当前用户 → 将所有的证书都放入下列存储 → 受信任的根证书颁发机构」。安装后点「重新检测」。"
+          :text="
+            isMac
+              ? '在钥匙串访问里把证书拖进「登录」钥匙串，双击它，在「信任」里把 SSL 设为「始终信任」。完成后点「重新检测」。'
+              : '打开证书，核对名称和指纹，选「安装证书 → 当前用户 → 将所有的证书都放入下列存储 → 受信任的根证书颁发机构」。安装后点「重新检测」。'
+          "
         />
         <button
           v-if="!state.https.isEnabled && certificate.isTrusted"
@@ -126,7 +130,7 @@
         :disabled="isBusy"
         @click="runHttps({ kind: 'showCertificateManager' })"
       >
-        打开用户证书管理器
+        {{ isMac ? '打开钥匙串访问' : '打开用户证书管理器' }}
         <ExternalLink :size="13" />
       </button>
     </div>
@@ -138,7 +142,7 @@
       @close="confirm = null"
       @confirm="removeTrust"
     >
-      将从当前 Windows 用户的受信任根证书库中移除
+      将从当前系统用户的受信任根证书库中移除
       {{ certificate.name }}。本机密钥和其他软件里的证书不受影响。
     </ConfirmDialog>
     <ConfirmDialog
@@ -175,6 +179,7 @@ import Tooltip from '@/renderer/component/Tooltip.vue'
 import { useHttps } from '@/renderer/hook/use-https'
 import { workbench } from '@/renderer/store/workbench'
 import { copy } from '@/renderer/tool/copy'
+import { isMac } from '@/renderer/tool/platform'
 
 const { certificate } = defineProps<{ certificate: CertificateInfo }>()
 const { state, isBusy, runHttps, exportKind } = workbench
@@ -191,8 +196,8 @@ const canReplace = computed(
 )
 const status = computed(() => {
   if (isExpired.value) return '证书已过期'
-  if (certificate.isTrusted === null) return '无法确认 Windows 信任状态'
-  return certificate.isTrusted ? 'Windows 已信任' : 'Windows 未信任'
+  if (certificate.isTrusted === null) return '无法确认系统信任状态'
+  return certificate.isTrusted ? '系统已信任' : '系统未信任'
 })
 const notice = computed(() => {
   if (isExpired.value || certificate.isLegacy) {
@@ -204,7 +209,7 @@ const notice = computed(() => {
   }
   if (state.value?.https.isEnabled) return '如需移除信任或删除证书，请先关闭侧栏的「允许 HTTPS」。'
   if (!certificate.isTrusted && !clientTrust.value)
-    return '安装后，使用 Windows 证书库的其他软件也会信任这张根证书。系统弹出提示时，请核对上方名称。'
+    return '安装后，使用系统证书库的其他软件也会信任这张根证书。系统弹出提示时，请核对上方名称。'
   return ''
 })
 const removeTrust = async () => {

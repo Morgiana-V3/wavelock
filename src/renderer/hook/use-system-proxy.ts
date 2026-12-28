@@ -1,4 +1,4 @@
-/** 侧栏和接入设置共用系统代理开关，自动启动监听，只有明确开启时才切换 Windows。 */
+/** 侧栏和接入设置共用系统代理开关，自动启动监听，只有明确开启时才切换系统设置。 */
 import { computed } from 'vue'
 import { needsWindow } from '@/module/rule'
 import { toast } from '@/renderer/component/Toast'

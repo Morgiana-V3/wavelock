@@ -297,7 +297,7 @@ const exercise = async (restart = false) => {
       assert.equal(await field.inputValue(), 'app.test\napi.test')
       await press('Escape')
       await field.waitFor({ state: 'detached' })
-      await button('网络请求').click()
+      await button('网络抓取').click()
       const filter = main.locator('#request-search')
       const look = await style(filter.locator('..'))
       await filter.focus()

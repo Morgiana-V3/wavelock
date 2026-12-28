@@ -1,4 +1,4 @@
-/** 查看已启用规则的目标。一次读取 Windows 监听表，不发送探测请求。 */
+/** 查看已启用规则的目标。一次读取系统监听表，不发送探测请求。 */
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { parseEndpoint, formatEndpoint } from '@/module/rule/address'
@@ -6,6 +6,7 @@ import { isLocalService, primaryOperator } from '@/module/rule/document'
 import type { Rule } from '@/module/rule'
 import type { TargetStatus } from '@/module/debug'
 import type { Traffic } from '@/type/traffic'
+import type { Helper } from './guard'
 
 const targetOf = ({ action, row, isEnabled }: Rule) => {
   if (!isEnabled || row?.inactive || row?.unsupported?.length) return
@@ -25,8 +26,9 @@ const targetOf = ({ action, row, isEnabled }: Rule) => {
   return { ...endpoint, upstream: /(?:proxy|socks)$/.test(protocol ?? '') }
 }
 
-const listeners = async (executable: string) => {
-  const { stdout } = await promisify(execFile)(executable, ['listeners'], {
+const listeners = async ({ executable, args = [], env }: Helper) => {
+  const { stdout } = await promisify(execFile)(executable, [...args, 'listeners'], {
+    env: { ...process.env, ...env },
     windowsHide: true,
     timeout: 2500
   })
@@ -41,7 +43,7 @@ const lastResult = (name: string, request?: Traffic): TargetStatus => {
   return { state: 'ready', tip: name + '\n上次转发收到 HTTP ' + request.status }
 }
 
-const checkTargets = async (executable: string, rules: Rule[], requests: Traffic[], proxyPort: number) => {
+const checkTargets = async (helper: Helper, rules: Rule[], requests: Traffic[], proxyPort: number) => {
   const latest = new Map<string, Traffic>()
   const since = Date.now() - 60_000
   for (const request of requests) {
@@ -62,7 +64,7 @@ const checkTargets = async (executable: string, rules: Rule[], requests: Traffic
       targets[rule.id] = { state: 'failed', tip: name + '\n目标指向 WAVELOCK 自身，请更换服务端口' }
       continue
     }
-    if (ports === undefined) ports = await listeners(executable).catch(() => null)
+    if (ports === undefined) ports = await listeners(helper).catch(() => null)
     if (!ports) {
       targets[rule.id] = { state: 'unknown', tip: name + '\n无法读取本机监听状态' }
       continue

@@ -1,8 +1,11 @@
 /** 仅为已扫码的单台设备开启临时 LAN 代理。HTTPS 限定为桌面已经启用的站点。 */
-import { createServer } from 'node:http'
+import { createServer, type Server } from 'node:http'
+import type { Server as SecureServer } from 'node:https'
 import { once } from 'node:events'
-import type { Socket } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { getAddresses } from './address'
+import { createProbe, getAppName } from './cert-check'
+import { createGuide } from './guide-page'
 import { createPair } from './pair'
 import { problem } from '@/main/lib/result'
 import { parseEndpoint } from '@/module/rule/address'
@@ -13,14 +16,19 @@ import { handleTunnel, handleUpgrade } from '../proxy/socket'
 import { handleHttp } from '../proxy/http'
 import type { createInspection } from '../proxy/https'
 
+const preferredPort = 8898
+
 const openLan = async (
   address: string,
   ctx: Context,
   inspection: () => ReturnType<typeof createInspection> | undefined,
-  root: () => Buffer
+  root: () => Buffer,
+  issue?: (address: string) => Promise<{ cert: string; key: Buffer }>
 ) => {
   if (!getAddresses().some((a) => a.ip === address)) throw problem('ADDRESS', '请选择当前的局域网网卡。')
   const pair = createPair(() => {})
+  const probe = issue && createProbe(await issue(address), '/check')
+  let secureUrl = ''
   const sockets = new Set<Socket>()
   let origin = ''
   let port = 0
@@ -39,7 +47,8 @@ const openLan = async (
           .end(pac.replaceAll('127.0.0.1:' + port, address + ':' + port))
         return
       }
-      if (pair.isPaired(req)) {
+      if (pair.matches(req.socket.remoteAddress)) {
+        if (probe?.handle(req, res, secureUrl)) return
         if (req.url === '/ca.cer') {
           try {
             res
@@ -50,15 +59,10 @@ const openLan = async (
           }
           return
         }
+        const agent = req.headers['user-agent'] ?? ''
         res
           .writeHead(200, { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store' })
-          .end(
-            '<meta name="viewport" content="width=device-width,initial-scale=1"><h2>WAVELOCK</h2><p>在 Wi-Fi 的自动代理配置中填写</p><code>' +
-              origin +
-              '/proxy.pac</code><p>不支持自动配置时，手动代理填写 ' +
-              origin.slice(7) +
-              '</p><p>改用手动代理时，只能打开 HTTPS 范围里的站点。用完请关闭代理并移除证书。</p><a href="/ca.cer">下载调试根证书</a>'
-          )
+          .end(createGuide({ agent, origin, app: getAppName(agent) }))
         return
       }
     }
@@ -107,22 +111,34 @@ const openLan = async (
       () => inspection()?.accept(req, socket, head) ?? false
     ).catch(() => socket.destroy())
   })
+  // 检测地址同样只接受已配对的手机。
+  probe?.secure.prependListener('connection', (socket: Socket) => {
+    if (!pair.matches(socket.remoteAddress)) socket.destroy()
+  })
   const close = () => {
     server.close()
+    probe?.secure.close()
+    probe?.secure.closeAllConnections()
     for (const s of sockets) s.destroy()
   }
-  server.listen(0, address)
-  await once(server, 'listening')
+  const listen = async (target: Server | SecureServer, preferred: number) => {
+    target.listen(preferred, address)
+    await once(target, 'listening')
+    return (target.address() as AddressInfo).port
+  }
   try {
-    const bind = server.address()
-    if (!bind || typeof bind === 'string') throw new Error('LAN 代理启动失败')
-    port = bind.port
-    origin = 'http://' + address + ':' + bind.port
+    // 端口固定后，手机里填过的自动代理地址下次还能用。被占用时由系统分配。
+    port = await listen(server, preferredPort).catch(() => listen(server, 0))
+    if (probe) secureUrl = `https://${address}:${await listen(probe.secure, 0)}/`
+    origin = 'http://' + address + ':' + port
     await pair.generate(origin)
     const timer = setTimeout(close, 60 * 60 * 1000)
     server.once('close', () => clearTimeout(timer))
     server.on('error', close)
-    return { close, snapshot: () => (server.listening ? pair.snapshot(origin) : null) }
+    return {
+      close,
+      snapshot: () => (server.listening ? { ...pair.snapshot(origin), checks: probe?.results ?? [] } : null)
+    }
   } catch (error) {
     close()
     throw error

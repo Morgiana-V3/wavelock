@@ -1,4 +1,4 @@
-/** 控制台页面检查：真实浏览器内核打开带 CSP 的远程网页，核对日志、对象展开、筛选和开关。 */
+/** 网页日志检查：真实浏览器内核打开带 CSP 的远程网页，核对日志、对象内容和读取开关。 */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { _electron as electron } from 'playwright-core'
 
 const require = createRequire(import.meta.url)
-const [entry = '.', shots] = process.argv.slice(2)
+const [entry = '.'] = process.argv.slice(2)
 const root = await mkdtemp(join(tmpdir(), 'wl-console-'))
 const script = `
 document.title = '脚本已运行'
@@ -52,13 +52,11 @@ const app = await electron.launch({
 try {
   const page = await app.firstWindow({ timeout: 12000 })
   page.setDefaultTimeout(6000)
-  const view = page.locator('.view--page-console')
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
-  const shot = (name) => shots && page.screenshot({ path: join(shots, 'console-' + name + '.png') })
+  const read = () =>
+    page.evaluate(async () => (await window.wavelock.debug({ kind: 'console' })).data.console.entries)
   await page.getByRole('textbox', { name: '规则文本' }).waitFor()
-  await page.keyboard.press('Control+3')
-  await view.getByText('代理还没有启动').waitFor()
   const port = await page.evaluate(async (backend) => {
     const api = window.wavelock
     const { activeId, ruleRevision } = (await api.snapshot()).data
@@ -69,8 +67,6 @@ try {
     if (!started.success) throw new Error(started.message)
     return (await api.snapshot()).data.proxy.port
   }, origin.address().port)
-  await view.getByText('等待网页日志').waitFor()
-  await shot('empty')
 
   /** 打开一个普通窗口代表 WebView，返回网页自己看到的控制台内容。 */
   const open = (url) =>
@@ -92,8 +88,13 @@ try {
       },
       { url, port }
     )
-  const list = page.getByLabel('网页日志')
-  const row = (text) => list.locator('.log-row').filter({ hasText: text })
+  const waitCount = async (test, count) => {
+    for (let i = 0; i < 50; i++) {
+      if ((await read()).filter(test).length === count) return
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    assert.equal((await read()).filter(test).length, count)
+  }
 
   for (const path of ['/header', '/meta']) {
     const { seen, title, scripts } = await open('http://h5.test' + path + '?token=private')
@@ -104,65 +105,40 @@ try {
       seen.filter((text) => /Content Security Policy|violat/i.test(text)),
       []
     )
-    await list.getByText('打开 http://h5.test' + path, { exact: true }).waitFor()
-    await row('批量 19').last().waitFor()
-    await page.waitForFunction(
-      (count) => document.querySelectorAll('.view--page-console .log-row').length === count,
-      path === '/header' ? 27 : 54
-    )
+    await waitCount((item) => item.text.includes('批量 19'), path === '/header' ? 1 : 2)
   }
-  const text = await list.innerText()
+  const entries = await read()
+  const find = (text) => entries.find((item) => item.text.includes(text))
+  const text = JSON.stringify(entries)
   assert.ok(!text.includes('private') && !text.includes('secret') && !text.includes('token'), text)
-  assert.match(await row('普通日志').first().innerText(), /普通日志 42[\s\S]*app\.js:3:9/)
-  assert.match(await row('异步出错').first().innerText(), /未处理的 Promise 错误 TypeError: 异步出错/)
-  assert.match(await row('资源加载失败').first().innerText(), /<img> http:\/\/h5\.test\/missing\.png/)
-  assert.match(await row('标题').first().innerText(), /标题\s+\(3\) \[1, 2, 3\]/)
+  assert.match(find('普通日志').text, /普通日志 42/)
+  assert.match(find('普通日志').source, /app\.js:3:9/)
+  assert.match(find('异步出错').text, /未处理的 Promise 错误 TypeError: 异步出错/)
+  assert.match(find('资源加载失败').text, /<img> http:\/\/h5\.test\/missing\.png/)
+  assert.ok(find('标题'))
+  assert.match(text, /小明/)
+  assert.match(text, /循环引用/)
 
-  const object = row('count: 3').first()
-  await object.getByRole('button').first().click()
-  await object.getByRole('button', { name: '展开 user' }).click()
-  await object.getByText('"小明"', { exact: true }).waitFor()
-  await object.getByRole('button', { name: '展开 tags' }).click()
-  await object.getByText('"b"', { exact: true }).waitFor()
-  const loop = row('loop').first()
-  await loop.getByRole('button').first().click()
-  await loop.getByText('[循环引用]', { exact: true }).last().waitFor()
-  await object.scrollIntoViewIfNeeded()
-  await shot('logs')
-
-  // 点击后的报错实时出现，筛选只留下对应内容。
+  // 点击后的报错实时出现。
   await app.evaluate(() =>
     globalThis.view.webContents.executeJavaScript('void document.querySelector("#fail").click()')
   )
-  await row('点击出错').waitFor()
-  await page.getByRole('button', { name: /^错误/ }).click()
-  assert.equal(await list.locator('.log-row:not(.is-error)').count(), 0)
-  assert.equal(await list.locator('.log-row').count(), 5)
-  await shot('errors')
-  await page.getByRole('button', { name: '全部', exact: true }).click()
-  await page.getByLabel('搜索日志').fill('批量 7')
-  await page.waitForFunction(() => document.querySelectorAll('.view--page-console .log-row').length === 2)
-  await page.getByLabel('搜索日志').fill('')
-  await page.getByLabel('网页', { exact: true }).selectOption('h5.test/meta')
-  await page.waitForFunction(() => document.querySelectorAll('.view--page-console .open-row').length === 1)
-  await page.getByRole('button', { name: '清空控制台' }).click()
-  await view.getByText('等待网页日志').waitFor()
+  await waitCount((item) => item.text.includes('点击出错'), 1)
+  const total = (await read()).length
 
   // 只匹配到全局规则的网页，以及关闭开关后的网页都不改动。
   await open('http://other.test/header')
-  const watching = page.getByRole('switch', { name: '自动抓取' })
+  await page.getByRole('button', { name: '代理设置' }).first().click()
+  const watching = page.getByRole('switch', { name: '读取网页日志' })
   await watching.click()
-  await view.getByText('自动抓取已关闭').waitFor()
+  await page.waitForFunction(async () => !(await window.wavelock.snapshot()).data.proxy.isWatchingPages)
   assert.equal(await watching.getAttribute('aria-checked'), 'false')
   await open('http://h5.test/header')
-  assert.equal(
-    (await page.evaluate(() => window.wavelock.debug({ kind: 'console' }))).data.console.entries.length,
-    0
-  )
+  assert.equal((await read()).length, total)
 
   // 调试浏览器用自己的开发者工具，不重复抓取。
   await watching.click()
-  await view.getByText('等待网页日志').waitFor()
+  await page.waitForFunction(async () => (await window.wavelock.snapshot()).data.proxy.isWatchingPages)
   await page.evaluate(() =>
     window.wavelock.run({ kind: 'managed', action: 'open', engine: 'embedded', url: 'http://h5.test/header' })
   )
@@ -177,12 +153,9 @@ try {
   })
   assert.ok(managed)
   await page.waitForTimeout(800)
-  assert.equal(
-    (await page.evaluate(() => window.wavelock.debug({ kind: 'console' }))).data.console.entries.length,
-    0
-  )
+  assert.equal((await read()).length, total)
   assert.deepEqual(errors, [])
-  console.log('控制台通过：CSP 网页、对象展开、筛选、清空、自动抓取开关和调试浏览器排除。')
+  console.log('网页日志通过：CSP 网页、对象内容、读取开关和调试浏览器排除。')
 } finally {
   await app.close().catch(() => undefined)
   origin.close()

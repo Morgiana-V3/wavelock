@@ -122,7 +122,7 @@ const openVideo = (options: {
     '-s',
     options.serial,
     'exec-out',
-    'echo $$; exec screenrecord --output-format=h264 --time-limit 0 --bit-rate 12M --size ' +
+    'echo $$; exec screenrecord --output-format=h264 --time-limit 0 --bit-rate 20M --size ' +
       options.width +
       'x' +
       options.height +

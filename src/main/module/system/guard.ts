@@ -8,16 +8,17 @@ import { problem } from '@/main/lib/result'
 import { parseEndpoint } from '@/module/rule'
 import type { ManualRoute } from '@/main/module/proxy'
 
-type Platform = { executable: string; directory: string }
+type Helper = { executable: string; args?: string[]; env?: Record<string, string> }
+type Platform = Helper & { directory: string }
 const unavailable = () =>
-  problem('SYSTEM_UNAVAILABLE', '无法连接系统代理组件，请检查程序文件和 Windows 代理设置。')
+  problem('SYSTEM_UNAVAILABLE', '无法连接系统代理组件，请检查程序文件和系统代理设置。')
 const incompatible = () =>
   problem(
     'SYSTEM_UNSUPPORTED',
     '现有代理配置无法安全合并，已保留原设置。可在「代理设置」中选择应用单独接入。'
   )
 const changed = () => problem('SYSTEM_CHANGED', '系统代理已被其他程序更改，WAVELOCK 已停止接管。')
-const restoreFailed = () => problem('SYSTEM_RESTORE', '未能恢复原代理，请检查 Windows 代理设置后重试。')
+const restoreFailed = () => problem('SYSTEM_RESTORE', '未能恢复原代理，请检查系统代理设置后重试。')
 
 /** 只接受能够原样保留的单个 HTTP 代理和主机名例外。复杂列表不能静默改成直连。 */
 const parseSettings = (line: string, port: number): ManualRoute | undefined => {
@@ -51,10 +52,11 @@ const parseSettings = (line: string, port: number): ManualRoute | undefined => {
 }
 
 /** 只有上次未正常退出且 PAC 仍属于本程序时才恢复。 */
-const recover = async ({ directory, executable }: Platform) => {
+const recover = async ({ directory, executable, args = [], env }: Platform) => {
   if (!existsSync(join(directory, 'system-proxy-v1.dat'))) return
   try {
-    const { stdout } = await promisify(execFile)(executable, ['recover', directory], {
+    const { stdout } = await promisify(execFile)(executable, [...args, 'recover', directory], {
+      env: { ...process.env, ...env },
       windowsHide: true,
       timeout: 6000
     })
@@ -65,8 +67,9 @@ const recover = async ({ directory, executable }: Platform) => {
   }
 }
 
-const openGuard = ({ executable, directory }: Platform, onExit: () => void) => {
-  const child = spawn(executable, ['watch', directory], {
+const openGuard = ({ executable, directory, args = [], env }: Platform, onExit: () => void) => {
+  const child = spawn(executable, [...args, 'watch', directory], {
+    env: { ...process.env, ...env },
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore']
   })
@@ -106,5 +109,5 @@ const openGuard = ({ executable, directory }: Platform, onExit: () => void) => {
   return { exchange, end }
 }
 
-export type { Platform }
+export type { Helper, Platform }
 export { openGuard, recover, parseSettings, unavailable, changed, restoreFailed }

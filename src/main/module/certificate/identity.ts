@@ -80,7 +80,7 @@ const readAuthority = (bundle: Authority, vault: Vault) => {
 }
 const seal = (vault: Vault, secret: SigningData) => vault.seal(JSON.stringify(secret)).toString('base64')
 
-/** 生成当前 Windows 用户专用的长期根证书，不接收站点或外部私钥。 */
+/** 生成当前系统用户专用的长期根证书，不接收站点或外部私钥。 */
 const createRoot = async (vault: Vault): Promise<Authority> => {
   const keys = await generateKeys()
   const expiry = new Date()
@@ -112,7 +112,7 @@ const createRoot = async (vault: Vault): Promise<Authority> => {
   }
 }
 
-/** 记录工作台明确选中的来源，复用同一张根证书，不改变 Windows 信任。 */
+/** 记录工作台明确选中的来源，复用同一张根证书，不改变系统信任。 */
 const addSites = (bundle: Authority, vault: Vault, sites: string[]): Authority => {
   const secret = readAuthority(bundle, vault)
   secret.sites = [...new Set([...secret.sites, ...sites])]

@@ -7,10 +7,11 @@ import type { Destination } from '@/module/export'
 import { channel } from '@/config/channel'
 import { createExporter, createFolderPicker } from '@/main/lib/export'
 import { getErrorCode, problem } from '@/main/lib/result'
-import { createWindowsCertificate } from '@/main/module/certificate'
+import { createDesktopCertificate } from '@/main/module/certificate'
 import { createAgent } from '@/main/module/mcp'
 import { createWorkbench, registerRoute } from '@/main/module/workbench'
 
+const isMac = process.platform === 'darwin'
 let mainWindow: BrowserWindow | undefined
 
 process.on('uncaughtException', (error) => {
@@ -21,7 +22,10 @@ process.on('unhandledRejection', (reason) => {
 })
 
 const launch = async () => {
-  Menu.setApplicationMenu(null)
+  // macOS 的复制、粘贴和退出快捷键由应用菜单提供。
+  Menu.setApplicationMenu(
+    isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null
+  )
   nativeTheme.themeSource = 'light'
   const window = new BrowserWindow({
     title: 'WAVELOCK · 锁频',
@@ -33,6 +37,7 @@ const launch = async () => {
     show: false,
     backgroundColor: '#ffffff',
     titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 12, y: 12 },
     webPreferences: {
       preload: runtime.preload,
       sandbox: true,
@@ -70,9 +75,15 @@ const launch = async () => {
   const workbench = await createWorkbench({
     system: {
       directory: app.getPath('userData'),
-      executable: join(__dirname, 'WAVELOCK.SystemProxy.exe')
+      ...(isMac
+        ? {
+            executable: process.execPath,
+            args: [join(__dirname, 'system-proxy.js')],
+            env: { ELECTRON_RUN_AS_NODE: '1' }
+          }
+        : { executable: join(__dirname, 'WAVELOCK.SystemProxy.exe') })
     },
-    certificate: createWindowsCertificate(exportFile),
+    certificate: createDesktopCertificate(exportFile),
     exportFile,
     pickFolder: createFolderPicker(selectFolder),
     openFolder: async (path) => {
@@ -114,7 +125,7 @@ const launch = async () => {
     },
     openExtension: async () => {
       const path = app.isPackaged
-        ? join(dirname(process.execPath), '浏览器扩展')
+        ? join(isMac ? process.resourcesPath : dirname(process.execPath), '浏览器扩展')
         : join(app.getAppPath(), 'extension')
       const failure = await shell.openPath(path)
       if (failure) throw problem('EXTENSION_PATH', '扩展目录不可用，请检查安装文件。')

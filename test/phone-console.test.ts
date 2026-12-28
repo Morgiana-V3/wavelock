@@ -78,7 +78,7 @@ describe('日志摘要', () => {
     ).toBe('Error: x\n  at a.js')
   })
 
-  it('处理占位符，样式不显示，多余参数接在后面', () => {
+  it('处理占位符，样式随文字保留，多余参数接在后面', () => {
     const parts = toParts(
       [
         text('%c[%s]%c 第%d次 %o完 100%%'),

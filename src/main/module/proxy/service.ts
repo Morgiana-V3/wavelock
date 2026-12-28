@@ -119,20 +119,30 @@ const openProxy = async (
   let lanInspection: ReturnType<typeof createInspection> | undefined
   let identitiesNow: SiteIdentity[] = []
   let eventsNow: ConnectionEvents | undefined
+  /** 调用方用完会清空私钥。手机可能稍后才配对，这里保留副本，替换或关闭时清空。 */
+  const keepIdentities = (items: SiteIdentity[]) => {
+    const next = items.map((item) => ({ ...item, key: Buffer.from(item.key) }))
+    for (const item of identitiesNow) item.key.fill(0)
+    identitiesNow = next
+  }
   const stopLan = () => {
     lan?.close()
     lan = undefined
     lanInspection?.close()
     lanInspection = undefined
   }
-  const startLan = async (address: string | undefined, root: () => Buffer) => {
+  const startLan = async (
+    address: string | undefined,
+    root: () => Buffer,
+    issue?: (address: string) => Promise<{ cert: string; key: Buffer }>
+  ) => {
     stopLan()
     if (!address) return
     if (!eventsNow || !identitiesNow.length) throw problem('NO_HTTPS', '请先在「HTTPS 范围」里选择站点。')
     const phone = createInspection({ ...context, phone: true }, identitiesNow, eventsNow)
     lanInspection = phone
     try {
-      const service = await openLan(address, context, () => lanInspection, root)
+      const service = await openLan(address, context, () => lanInspection, root, issue)
       if (isClosed || lanInspection !== phone) service.close()
       else lan = service
     } catch (error) {
@@ -144,7 +154,7 @@ const openProxy = async (
   const stopHttps = () => {
     if (!inspection && !local) return
     stopLan()
-    identitiesNow = []
+    keepIdentities([])
     eventsNow = undefined
     local?.close()
     local = undefined
@@ -175,7 +185,7 @@ const openProxy = async (
         throw problem('SITE_CONFLICT', '本地 HTTPS 地址与选中的站点冲突。')
       if (inspection) inspection.update(upstream)
       else inspection = createInspection(context, upstream, events)
-      identitiesNow = upstream
+      keepIdentities(upstream)
       eventsNow = events
       lanInspection?.update(upstream)
       const nextSites = upstream.map((item) => item.site)
@@ -191,7 +201,7 @@ const openProxy = async (
           else {
             inspection?.renew(item)
             lanInspection?.renew(item)
-            identitiesNow = identitiesNow.map((v) => (v.site === item.site ? item : v))
+            keepIdentities(identitiesNow.map((v) => (v.site === item.site ? item : v)))
           }
         }
       }

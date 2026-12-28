@@ -39,7 +39,7 @@ const confirmText = (call: ToolCall, state: Snapshot, command?: Command) => {
       return '停止本机代理，断开当前连接，关闭 HTTPS 并恢复系统代理设置。'
     case 'system_proxy':
       return call.input.enabled
-        ? '为当前 Windows 用户开启系统代理，规则里的域名和「HTTPS 范围」里的站点会经过 WAVELOCK。'
+        ? '为当前系统用户开启系统代理，规则里的域名和「HTTPS 范围」里的站点会经过 WAVELOCK。'
         : '关闭系统代理并恢复之前的设置。'
     case 'https_set': {
       if (command?.kind !== 'https' || command.operation.kind !== 'enableHttps')

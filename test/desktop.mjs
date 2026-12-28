@@ -74,7 +74,7 @@ const run = async (isRestart = false) => {
     assert.equal(await button('代理规则').getAttribute('aria-pressed'), 'true')
     assert.deepEqual(
       await main.locator('.tab-nav button').evaluateAll((items) => items.map((item) => item.ariaLabel)),
-      ['代理规则', '网络请求', '控制台', '调试浏览器', '手机调试']
+      ['代理规则', '网络抓取', '调试浏览器', '手机调试']
     )
     await button('启动代理').waitFor()
     await resize(1366, 768)

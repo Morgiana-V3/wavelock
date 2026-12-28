@@ -1,5 +1,8 @@
 <template>
-  <div class="component--window-controls">
+  <div
+    v-if="!isMac"
+    class="component--window-controls"
+  >
     <button
       class="window-btn"
       aria-label="最小化"
@@ -31,9 +34,10 @@
   </div>
 </template>
 <script lang="ts" setup>
-/** 所有页面共用的窗口按钮，保证切换页面时大小和位置不变。 */
+/** 所有页面共用的窗口按钮，保证切换页面时大小和位置不变。macOS 使用系统自带的按钮。 */
 import { Copy, Minus, Square, X } from 'lucide-vue-next'
 import { workbench } from '@/renderer/store/workbench'
+import { isMac } from '@/renderer/tool/platform'
 
 defineProps<{ closeLabel?: string }>()
 const { state } = workbench

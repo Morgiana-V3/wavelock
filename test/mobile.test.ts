@@ -1,6 +1,9 @@
 /** 只在回环地址解码、兑换、验证 Wi-Fi 代理的配对二维码，测试不会开放局域网端口。 */
+import 'reflect-metadata'
+import { SubjectAlternativeNameExtension, X509CertificateGenerator } from '@peculiar/x509'
 import { once } from 'node:events'
 import { request } from 'node:http'
+import { request as requestSecure } from 'node:https'
 import jsQR from 'jsqr'
 import { PNG } from 'pngjs'
 import { chromium } from 'playwright-core'
@@ -9,6 +12,7 @@ import { createCapture } from '@/main/module/capture'
 import { createEngine } from '@/main/module/engine'
 import * as addresses from '@/main/module/mobile/address'
 import { openLan } from '@/main/module/mobile/proxy'
+import { openProxy } from '@/main/module/proxy'
 import { server } from './fixtures/server'
 
 const loopback = '127.0.0.1'
@@ -20,7 +24,23 @@ const readQr = (qr: string) => {
   return new URL(value.data)
 }
 
+const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' }
+
+const createIdentity = async (site: string, type: 'ip' | 'dns', value: string) => {
+  const keys = await crypto.subtle.generateKey(algorithm, true, ['sign', 'verify'])
+  const cert = await X509CertificateGenerator.createSelfSigned({
+    name: 'CN=Test',
+    keys,
+    signingAlgorithm: algorithm,
+    extensions: [new SubjectAlternativeNameExtension([{ type, value }])]
+  })
+  const der = Buffer.from(await crypto.subtle.exportKey('pkcs8', keys.privateKey)).toString('base64')
+  const key = Buffer.from(`-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----\n`)
+  return { site, cert: cert.toString('pem'), key }
+}
+
 const connect = async () => {
+  let ca = ''
   const fake = vi.spyOn(addresses, 'getAddresses').mockReturnValue([{ name: 'loopback', ip: loopback }])
   const engine = createEngine()
   const capture = createCapture(vi.fn())
@@ -36,7 +56,12 @@ const connect = async () => {
       getHttpsSites: () => [site.origin.replace('http:', 'https:')]
     },
     () => undefined,
-    () => Buffer.from('public')
+    () => Buffer.from('public'),
+    async (address) => {
+      const identity = await createIdentity('', 'ip', address)
+      ca = identity.cert
+      return identity
+    }
   )
   onTestFinished(() => {
     lan.close()
@@ -62,7 +87,7 @@ const connect = async () => {
     for await (const part of response) body += part
     return { status: response.statusCode as number, body }
   }
-  return { lan, link, capture, site, redeem, send }
+  return { lan, link, capture, site, redeem, send, getCa: () => ca }
 }
 
 describe('Wi-Fi 代理配对', () => {
@@ -107,6 +132,77 @@ describe('Wi-Fi 代理配对', () => {
     lan.close()
     expect(lan.snapshot()).toBeNull()
     await expect(fetch(link.origin)).rejects.toThrow()
+  })
+
+  const iphone =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)'
+
+  it('iPhone 看到完整步骤，不在 Safari 里时提示换浏览器，换浏览器后不用重新配对', async () => {
+    const { link, redeem } = await connect()
+    const open = async (path: string, agent: string) =>
+      (await fetch(link.origin + path, { headers: { 'user-agent': agent } })).text()
+    expect((await fetch(link.origin + '/ca.cer')).status).toBe(403)
+    expect((await fetch(link.origin + '/check')).status).toBe(403)
+    await redeem(link.hash.slice(1))
+    const wechat = await open('/', iphone + ' MicroMessenger/8.0')
+    expect(wechat).toContain('用 Safari 打开')
+    const safari = await open('/', iphone + ' Version/18.5 Mobile/15E148 Safari/604.1')
+    expect(safari).not.toContain('用 Safari 打开')
+    expect(safari).toContain('证书信任设置')
+    expect(safari).toContain(link.origin + '/proxy.pac')
+    expect(await open('/', 'Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile')).not.toContain('证书信任设置')
+    const cert = await fetch(link.origin + '/ca.cer')
+    expect(cert.headers.get('content-type')).toBe('application/x-x509-ca-cert')
+    expect(await cert.text()).toBe('public')
+  })
+
+  it('证书检查以电脑收到的请求为准，按 App 分开显示，其他设备不能访问检测地址', async () => {
+    const { lan, link, redeem, getCa } = await connect()
+    await redeem(link.hash.slice(1))
+    const visit = async (agent: string, trusted: boolean, localAddress = loopback) => {
+      const html = await (await fetch(link.origin + '/check')).text()
+      const address = /fetch\('(https:[^']+)'/.exec(html)![1]
+      const isReached = await new Promise<boolean>((resolve) => {
+        requestSecure(
+          address + '1' + agent.length,
+          { ca: trusted ? getCa() : undefined, localAddress },
+          (res) => res.resume().on('end', () => resolve(true))
+        )
+          .on('error', () => resolve(false))
+          .end()
+      })
+      await fetch(link.origin + '/check/result?id=1' + agent.length, {
+        method: 'POST',
+        headers: { 'user-agent': agent }
+      })
+      return isReached
+    }
+    expect(await visit(iphone + ' Version/18.5 Mobile/15E148 Safari/604.1', true)).toBe(true)
+    expect(await visit(iphone + ' MicroMessenger/8.0', false)).toBe(false)
+    expect(lan.snapshot()?.checks.map(({ app, status }) => [app, status])).toEqual([
+      ['微信', 'untrusted'],
+      ['Safari', 'trusted']
+    ])
+    expect(await visit(iphone + ' CriOS/140 Mobile Safari/604.1', true, '127.0.0.2')).toBe(false)
+  })
+
+  it('HTTPS 打开后私钥已被调用方清空，之后仍能开始配对', async () => {
+    const fake = vi.spyOn(addresses, 'getAddresses').mockReturnValue([{ name: 'loopback', ip: loopback }])
+    const proxy = await openProxy({
+      port: 0,
+      getRules: () => [],
+      isRecordingAll: () => false,
+      capture: createCapture(vi.fn())
+    })
+    onTestFinished(() => {
+      proxy.close()
+      fake.mockRestore()
+    })
+    const identity = await createIdentity('https://app.test', 'dns', 'app.test')
+    await proxy.startHttps([identity], { onSecure: vi.fn(), onFailure: vi.fn() })
+    identity.key.fill(0)
+    await proxy.startLan(loopback, () => Buffer.from('public'))
+    expect(proxy.lanState()).toMatchObject({ isPaired: false })
   })
 
   it.runIf(process.platform === 'win32')(

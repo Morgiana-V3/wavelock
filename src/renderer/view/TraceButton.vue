@@ -53,7 +53,7 @@ const tip = computed(() => {
       active.value.counts.requests +
       ' 个请求'
     )
-  if (isDisabled) return '先在「网页画面」里选择一个网页'
+  if (isDisabled) return '先在手机上打开一个可以调试的网页'
   return '录下操作、请求和日志' + (hasShots.value ? '，并截图' : '') + '，交给 Agent 分析'
 })
 

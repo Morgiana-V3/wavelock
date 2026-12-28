@@ -218,7 +218,7 @@ const rowMenu = (event: MouseEvent, row: Traffic) => {
           tools.value = { tab: 'compose', row }
         }
       },
-      { label: '在「网络请求」中查看', icon: Waypoints, run: () => emit('open', row.id) }
+      { label: '在「网络抓取」中查看', icon: Waypoints, run: () => emit('open', row.id) }
     ],
     [
       {
@@ -276,7 +276,7 @@ watch(selected, async (id, previous) => {
   list.value?.querySelector('.request-row.is-active')?.scrollIntoView({ block: 'nearest' })
 })
 
-/** 只清空这里的显示，「网络请求」中的记录仍然保留。 */
+/** 只清空这里的显示，「网络抓取」中的记录仍然保留。 */
 const clear = () => {
   since.value = Date.now()
   selected.value = ''

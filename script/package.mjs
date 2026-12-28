@@ -1,16 +1,14 @@
 /** 使用当前项目验证过的 Electron 分发包构建离线便携版，不更改系统安装或注册表。 */
 import { cp, mkdir, readFile, readdir, realpath, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
 import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit'
 import pngToIco from 'png-to-ico'
 
+import { copyApp, copyNotices, manifest, root } from './package-app.mjs'
+
 const require = createRequire(import.meta.url)
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = dirname(require('electron'))
-const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) throw new Error('无效的版本号')
 const folder = 'WAVELOCK-' + manifest.version
 const target = join(root, 'release', folder)
 const appPath = join(target, 'resources', 'app')
@@ -45,42 +43,6 @@ const buildLauncher = async () => {
   await writeFile(join(target, 'WAVELOCK.exe'), Buffer.from(runtime.generate()))
 }
 
-/** Weinre 依赖动态加载的服务模块和 web 目录，按锁文件保留其运行时目录结构。 */
-const copyInspector = async () => {
-  const { packages } = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'))
-  const copied = new Set()
-  const copy = async (path) => {
-    if (copied.has(path)) return
-    copied.add(path)
-    await cp(join(root, path), join(appPath, path), {
-      recursive: true,
-      filter: (name) => basename(name) !== 'node_modules'
-    })
-    for (const name of Object.keys(packages[path].dependencies ?? {})) {
-      let parent = path
-      while (parent && !packages[parent + '/node_modules/' + name])
-        parent = parent.replace(/(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+$/, '')
-      await copy((parent ? parent + '/' : '') + 'node_modules/' + name)
-    }
-  }
-  await copy('node_modules/weinre2')
-  await copy('node_modules/ws')
-}
-const copyNotices = async () => {
-  const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'))
-  const notices = []
-  for (const [path, pkg] of Object.entries(lock.packages)) {
-    if (!path || pkg.dev) continue
-    const files = await readdir(join(root, path))
-    const licenses = files.filter((name) => /^licen[sc]e(?:[-_.][a-z0-9-]+)*(?:\.(?:txt|md))?$/i.test(name))
-    const texts = await Promise.all(licenses.map((name) => readFile(join(root, path, name), 'utf8')))
-    const text = texts.join('\n\n').trim() || pkg.license
-    if (!text) throw new Error('缺少运行依赖许可文件 ' + path)
-    notices.push(`${path} · ${pkg.version}\n${text}`)
-  }
-  await writeFile(join(target, 'LICENSE.dependencies.txt'), notices.join('\n\n'))
-}
-
 /** 重复构建只移除指定产物目录里被新版替换的带哈希静态文件。 */
 const pruneAssets = async (directory) => {
   const output = join(appPath, 'out', directory)
@@ -106,18 +68,12 @@ const build = async () => {
     recursive: true,
     filter: (path) => !['electron.exe', 'default_app.asar'].includes(basename(path))
   })
-  const { name, productName, main, version, description } = manifest
-  await writeFile(
-    join(appPath, 'package.json'),
-    JSON.stringify({ name, productName, main, version, description }, null, 2)
-  )
-  await cp(join(root, 'out'), join(appPath, 'out'), { recursive: true })
-  await copyInspector()
+  await copyApp(appPath)
   await pruneAssets('renderer/assets')
   await pruneAssets('main/chunks')
   await cp(join(root, 'extension'), join(target, '浏览器扩展'), { recursive: true })
   await cp(join(root, 'README.md'), join(target, 'README.md'))
-  await copyNotices()
+  await copyNotices(target)
   await buildLauncher()
   console.log('已生成', join(target, 'WAVELOCK.exe'))
 }

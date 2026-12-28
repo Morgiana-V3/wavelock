@@ -340,9 +340,8 @@ it('手机代理先配对，再读取限定域名的 PAC 与公钥', async () =>
     new URL(origin).host
   )
   expect(runInNewContext(pac + ';FindProxyForURL("https://other.test/","other.test")')).toBe('DIRECT')
-  expect((await fetch(origin + '/ca.cer')).status).toBe(403)
-  const cookie = pair.headers.get('set-cookie')!.split(';')[0]
-  expect(await (await fetch(origin + '/ca.cer', { headers: { cookie } })).text()).toBe('public')
+  // 微信扫码后要换到 Safari 安装证书，同一台手机换浏览器不用重新配对。
+  expect(await (await fetch(origin + '/ca.cer')).text()).toBe('public')
 })
 
 it('引用处决定优先级，列表开关指向资源内的对应行', async () => {

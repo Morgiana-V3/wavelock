@@ -185,7 +185,7 @@ const checkWorkspace = async ({
   assert.equal((await snapshot()).requests.length, 3, '默认只记录相关请求')
 
   // 记录范围
-  await button('网络请求').click()
+  await button('网络抓取').click()
   await hasText('只记录相关请求')
   await button('记录范围').click()
   await main.getByLabel('记录全部请求').check()
@@ -395,7 +395,7 @@ const checkWorkspace = async ({
   assert.equal((await send(port, hostURL + '/api/account')).status, 503)
   await button('停止代理').click()
   await button('启动代理').waitFor()
-  await button('网络请求').click()
+  await button('网络抓取').click()
   await button('清空记录').click()
   await main.getByRole('img', { name: '代理还没有启动' }).waitFor()
   await shot('network-empty')

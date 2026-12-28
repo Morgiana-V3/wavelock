@@ -5,7 +5,7 @@
     aria-label="工作台全局控制"
   >
     <h1 class="title">
-      {{ tab === 'rules' ? '代理规则' : tab === 'network' ? '网络请求' : '控制台' }}
+      {{ tab === 'rules' ? '代理规则' : '网络抓取' }}
     </h1>
 
     <template v-if="tab === 'network'">
@@ -59,50 +59,17 @@
         />
         <span class="btn-text">{{ state.isPaused ? '继续记录' : '暂停记录' }}</span>
       </button>
-
-      <button
-        v-if="tab === 'console'"
-        class="watch-btn"
-        role="switch"
-        aria-label="自动抓取"
-        :aria-checked="state.proxy.isWatchingPages"
-        :disabled="isBusy"
-        :data-tip="watchTip"
-        @click="watching.flip"
-      >
-        自动抓取
-        <span
-          class="track"
-          :class="{ 'is-on': watching.isOn.value, 'is-moving': watching.isMoving.value }"
-        />
-      </button>
     </div>
   </section>
 </template>
 <script lang="ts" setup>
-/** 规则页、网络页和控制台的标题栏：记录范围、扩展连接、暂停记录和自动抓取。代理启停在侧栏，地址在代理设置。 */
+/** 规则页和网络页的标题栏：记录范围、扩展连接和暂停记录。代理启停在侧栏，地址在代理设置。 */
 import { computed } from 'vue'
 import { Cable, ChevronDown, FilePenLine, ListFilter, Pause, Play } from 'lucide-vue-next'
-import { useSwitch } from '@/renderer/hook/use-switch'
 import { workbench } from '@/renderer/store/workbench'
 
 const emit = defineEmits<{ openNetworkDialog: [kind: 'record' | 'edits'] }>()
 const { state, tab, run, isBusy, isSettingsOpen } = workbench
-
-const watching = useSwitch(
-  () => Boolean(state.value?.proxy.isWatchingPages),
-  () => {
-    const { proxy } = state.value ?? {}
-    if (!proxy) return
-    const { port, isRecordingAll, isWatchingPages } = proxy
-    return run({ kind: 'configure', port, isRecordingAll, isWatchingPages: !isWatchingPages })
-  }
-)
-const watchTip = computed(() =>
-  state.value?.proxy.isWatchingPages
-    ? '在命中规则的网页里插入一小段脚本来读取日志。\n只匹配到 * 等全局规则的网页不会处理'
-    : '已关闭，只抓取规则里写了 log:// 的网页'
-)
 
 const recordScope = computed(() => {
   if (state.value?.proxy.isRecordingAll) return '记录全部请求'
@@ -180,16 +147,6 @@ const connectionTip = computed(() => {
       background: var(--warning-soft);
       color: var(--warning);
     }
-  }
-
-  .watch-btn {
-    .tool();
-    gap: 8px;
-    color: var(--text);
-  }
-
-  .track {
-    .switch-track();
   }
 
   @media (max-width: 1100px) {

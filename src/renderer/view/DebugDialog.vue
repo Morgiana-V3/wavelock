@@ -208,53 +208,7 @@
           @change="loadHar"
         />
       </template>
-      <template v-else>
-        <div class="line">
-          <select
-            class="form--select grow"
-            v-model="address"
-          >
-            <option
-              v-for="a in state?.addresses"
-              :key="a.ip"
-              :value="a.ip"
-            >
-              {{ a.name }} · {{ a.ip }}
-            </option>
-            <option
-              v-if="!state?.addresses.length"
-              value=""
-            >
-              没有可用的局域网网卡，请先连接 Wi-Fi 或网线
-            </option>
-          </select>
-          <button
-            class="primary"
-            :disabled="!address && !info.lan"
-            @click="lan"
-          >
-            {{ info.lan ? '停止 Wi-Fi 代理' : '开始配对' }}
-          </button>
-        </div>
-        <template v-if="info.lan">
-          <img
-            v-if="info.lan.qr"
-            class="qr"
-            :src="info.lan.qr"
-            alt="Wi-Fi 代理配对二维码"
-          />
-          <b>
-            {{ info.lan.isPaired ? '已配对' : '请先用手机扫码' }} ·
-            {{ info.lan.origin.replace('http://', '') }}
-          </b>
-          <code v-if="info.lan.isPaired">{{ info.lan.origin }}/proxy.pac</code>
-          <span>
-            在手机 Wi-Fi 的「自动代理」里填写这个 PAC 地址。改用手动代理时，只能打开「HTTPS
-            范围」里的站点。用完请在手机上关闭代理，一小时后也会自动失效。
-          </span>
-        </template>
-        <span v-else>请先打开「允许 HTTPS」。只在可信的局域网里使用。</span>
-      </template>
+      <LanPanel v-else />
       <p
         v-if="message"
         role="status"
@@ -266,11 +220,11 @@
 </template>
 <script setup lang="ts">
 /** 从请求快照创建草稿。切换工具不会把流量中的值自动发送给其他站点。 */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Inbox, SendHorizontal } from 'lucide-vue-next'
 import Dialog from '@/renderer/component/Dialog.vue'
+import LanPanel from './LanPanel.vue'
 import SocketPanel from './SocketPanel.vue'
-import { workbench } from '@/renderer/store/workbench'
 import type { Traffic } from '@/type/traffic'
 import type { DebugCommand, DebugResult, Draft } from '@/module/debug'
 import type { PageState } from '@/module/debug'
@@ -285,7 +239,6 @@ const tabs = {
 type Tab = keyof typeof tabs
 const props = defineProps<{ initial: Tab; row?: Traffic; ids: string[] }>()
 const emit = defineEmits<{ close: [] }>()
-const { state } = workbench
 const methods: Draft['method'][] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const tab = ref<Tab>(props.initial)
 const method = ref<Draft['method']>('GET'),
@@ -299,15 +252,7 @@ const info = ref<DebugResult>({}),
 const match = ref(props.row?.url.split('?')[0] ?? ''),
   stage = ref<'request' | 'response'>('request'),
   edits = ref<Record<string, string>>({})
-const address = ref(state.value?.addresses[0]?.ip ?? ''),
-  picker = ref<HTMLInputElement>()
-// 网卡断开或换网后，原来选中的地址可能已经不存在。
-watch(
-  () => state.value?.addresses ?? [],
-  (items) => {
-    if (!items.some((item) => item.ip === address.value)) address.value = items[0]?.ip ?? ''
-  }
-)
+const picker = ref<HTMLInputElement>()
 const pretty = (s?: string) => {
   try {
     return JSON.stringify(JSON.parse(s || ''), null, 2)
@@ -333,7 +278,7 @@ const refreshPages = async (highlight?: number) => {
 }
 const refresh = async () => {
   if (tab.value === 'pages') await refreshPages()
-  if (tab.value === 'pause' || tab.value === 'lan') info.value = (await call({ kind: 'state' })) ?? {}
+  if (tab.value === 'pause') info.value = (await call({ kind: 'state' })) ?? {}
 }
 const choose = (key: Tab) => {
   tab.value = key
@@ -385,11 +330,6 @@ const configure = async (side: 'off' | 'request' | 'response') => {
 const release = async (id: string, abort: boolean) => {
   await call({ kind: 'release', id, abort, body: edits.value[id] })
   delete edits.value[id]
-  await refresh()
-}
-const lan = async () => {
-  message.value = ''
-  await call({ kind: 'lan', address: info.value.lan ? undefined : address.value })
   await refresh()
 }
 const loadHar = async () => {

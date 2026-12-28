@@ -95,7 +95,7 @@
         <h3>未检测到 ADB（Android 调试桥）</h3>
         <p>查看手机画面、控制台和请求，都需要先在电脑上安装 Android Platform Tools。</p>
         <div class="cmd-row">
-          <code>winget install Google.PlatformTools</code>
+          <code>{{ adbCommand }}</code>
           <button
             class="chip-btn"
             @click="copyCmd"
@@ -109,7 +109,13 @@
             class="btn-secondary"
             @click="pickAdb"
           >
-            选择 adb.exe
+            选择 {{ adbName }}
+          </button>
+          <button
+            class="btn-secondary"
+            @click="emit('openDialog', 'lan')"
+          >
+            用 Wi-Fi 连接 iPhone
           </button>
           <button
             class="btn-primary"
@@ -148,7 +154,7 @@
             class="btn-secondary"
             @click="emit('openDialog', 'lan')"
           >
-            改用 Wi-Fi 代理
+            用 Wi-Fi 连接 iPhone
           </button>
         </div>
       </div>
@@ -162,75 +168,6 @@
         class="preview-pane"
         :style="{ width: previewWidth + 'px' }"
       >
-        <div class="pane-head">
-          <div
-            class="mode-switch"
-            role="tablist"
-          >
-            <button
-              class="mode-btn"
-              :class="{ 'is-active': viewMode === 'cdp' }"
-              @click="switchMode('cdp')"
-            >
-              网页画面
-            </button>
-            <button
-              class="mode-btn"
-              :class="{ 'is-active': viewMode === 'screen' }"
-              @click="switchMode('screen')"
-            >
-              整机画面
-            </button>
-          </div>
-
-          <div
-            v-if="viewMode === 'cdp'"
-            class="target-row"
-          >
-            <select
-              v-model="selectedTargetKey"
-              class="target-select form--select"
-              aria-label="选择手机网页标签页"
-              @change="attachSelectedTarget"
-            >
-              <option
-                class="option"
-                v-if="!targets.length"
-                value=""
-              >
-                手机上没有打开网页
-              </option>
-              <option
-                class="option"
-                v-for="item in targets"
-                :key="targetKey(item)"
-                :value="targetKey(item)"
-              >
-                {{ item.title || item.url }}
-              </option>
-            </select>
-            <button
-              class="icon-btn-sm"
-              aria-label="刷新手机网页列表"
-              data-tip="刷新手机上的网页"
-              :disabled="loadingTargets"
-              @click="refreshTargets(true)"
-            >
-              <RefreshCw
-                :size="13"
-                :class="{ 'is-spinning': loadingTargets }"
-              />
-            </button>
-          </div>
-
-          <div
-            v-else
-            class="screen-meta"
-          >
-            点击或拖动画面可操作手机
-          </div>
-        </div>
-
         <form
           class="phone-url-bar"
           @submit.prevent="openUrlOnPhone"
@@ -254,13 +191,85 @@
           >
             <RotateCw :size="13" />
           </button>
-          <input
-            v-model="phoneUrl"
-            class="url-input"
-            type="text"
-            spellcheck="false"
-            placeholder="输入网址，在手机上打开"
-          />
+          <div class="url-field">
+            <input
+              v-model="phoneUrl"
+              class="url-input"
+              type="text"
+              spellcheck="false"
+              placeholder="输入网址，在手机上打开"
+            />
+            <button
+              type="button"
+              class="page-btn"
+              popovertarget="phone-page-panel"
+              aria-label="选择网页"
+              data-tip="手机上打开的网页和历史网址"
+            >
+              <ChevronDown :size="14" />
+            </button>
+            <PhonePagePanel
+              id="phone-page-panel"
+              :targets="targets"
+              :current="inspectState.mode === 'cdp' ? inspectState : undefined"
+              @open="refreshTargets"
+              @attach="attachTarget($event.socket, $event.id)"
+              @navigate="handleHistory"
+            />
+            <button
+              type="button"
+              class="qr-btn"
+              popovertarget="phone-url-qr"
+              aria-label="网址二维码"
+              :disabled="!qrUrl"
+            >
+              <QrCodeIcon :size="14" />
+            </button>
+            <div
+              id="phone-url-qr"
+              class="qr-panel"
+              popover
+              @toggle="isQrOpen = $event.newState === 'open'"
+            >
+              <QrCode
+                v-if="isQrOpen"
+                :url="qrUrl"
+              />
+            </div>
+          </div>
+          <select
+            v-if="browsers.length > 1"
+            v-model="browser"
+            class="browser-select form--select"
+            aria-label="用哪个浏览器打开"
+            data-tip="用哪个浏览器打开网址"
+          >
+            <option
+              v-for="item in browsers"
+              :key="item.id"
+              class="option"
+              :value="item.id"
+            >
+              {{ item.name }}
+            </option>
+          </select>
+          <button
+            type="submit"
+            class="icon-btn-sm"
+            aria-label="打开网址"
+            data-tip="在选中的浏览器里打开"
+            :disabled="isOpening || !phoneUrl.trim()"
+          >
+            <RefreshCw
+              v-if="isOpening"
+              :size="13"
+              class="is-spinning"
+            />
+            <ArrowRight
+              v-else
+              :size="14"
+            />
+          </button>
           <button
             type="button"
             class="icon-btn-sm"
@@ -272,7 +281,10 @@
           </button>
         </form>
 
-        <div class="stage">
+        <div
+          class="stage"
+          :class="{ 'is-picking': isPicking }"
+        >
           <canvas
             v-show="isLive"
             ref="videoCanvas"
@@ -280,11 +292,13 @@
             :style="{ '--ratio': frameRatio }"
             role="img"
             aria-label="手机实时画面"
-            @pointerdown="touch.onDown"
-            @pointermove="touch.onMove"
+            @pointerdown="onFrameDown"
+            @pointermove="onFrameMove"
             @pointerup="touch.onUp"
             @pointercancel="touch.onCancel"
-            @wheel.prevent="touch.onWheel"
+            @pointerleave="clearNode"
+            @click="isPicking && onPick($event)"
+            @wheel.prevent="onFrameWheel"
           />
           <img
             v-if="frameSrc && !isLive"
@@ -293,11 +307,13 @@
             :style="{ '--ratio': frameRatio }"
             draggable="false"
             alt="手机实时预览画面"
-            @pointerdown="touch.onDown"
-            @pointermove="touch.onMove"
+            @pointerdown="onFrameDown"
+            @pointermove="onFrameMove"
             @pointerup="touch.onUp"
             @pointercancel="touch.onCancel"
-            @wheel.prevent="touch.onWheel"
+            @pointerleave="clearNode"
+            @click="isPicking && onPick($event)"
+            @wheel.prevent="onFrameWheel"
           />
 
           <div
@@ -308,31 +324,27 @@
               :size="28"
               class="stage-icon"
             />
-            <p v-if="viewMode === 'cdp'">
-              {{
-                targets.length
-                  ? '正在连接手机画面…'
-                  : '手机上没有可以调试的网页。可以在上方输入网址，用手机 Chrome 打开，或切换到「整机画面」。'
-              }}
-            </p>
-            <p v-else>正在读取手机屏幕画面…</p>
-            <div class="stage-actions">
-              <button
-                v-if="viewMode === 'cdp'"
-                class="chip-btn"
-                @click="refreshTargets(true)"
-              >
-                重新查找网页
-              </button>
-              <button
-                v-if="viewMode === 'cdp'"
-                class="chip-btn is-primary"
-                @click="switchMode('screen')"
-              >
-                切换到整机画面
-              </button>
-            </div>
+            <p>{{ inspectState.isMirroring ? '正在读取手机画面…' : '手机画面已断开' }}</p>
+            <button
+              v-if="!inspectState.isMirroring"
+              class="chip-btn"
+              @click="startScreen"
+            >
+              重新连接画面
+            </button>
           </div>
+
+          <NodeHighlight
+            v-if="hovered"
+            :node="hovered.node"
+            :area="hovered.area"
+          />
+          <p
+            v-if="isPicking"
+            class="pick-hint"
+          >
+            移动鼠标查看元素，点击选中
+          </p>
         </div>
       </section>
 
@@ -387,43 +399,17 @@
             </button>
           </div>
           <div
-            v-else
-            class="level-filters"
+            v-if="paneTab === 'network'"
+            class="console-tools"
           >
-            <button
-              v-for="item in levelOptions"
-              :key="item.key"
-              class="filter-pill"
-              :class="{ 'is-active': levelFilter === item.key }"
-              @click="levelFilter = item.key"
-            >
-              {{ item.label }}
-              <span
-                v-if="item.count"
-                class="pill-count"
-              >
-                {{ item.count }}
-              </span>
-            </button>
-          </div>
-
-          <div class="console-tools">
             <input
-              v-if="paneTab === 'network'"
               v-model="netQuery"
               class="search-input"
               type="search"
               placeholder="筛选请求…"
             />
-            <input
-              v-else
-              v-model="consoleQuery"
-              class="search-input"
-              type="search"
-              placeholder="筛选日志…"
-            />
             <label
-              v-if="paneTab === 'network' && viewMode === 'cdp'"
+              v-if="inspectState.mode === 'cdp'"
               class="net-toggle"
               data-tip="直接从手机网页记录请求，不装证书也能看到 HTTPS 内容"
             >
@@ -436,26 +422,48 @@
               <span>记录网页请求</span>
             </label>
             <button
-              v-if="paneTab === 'network'"
               class="icon-btn-sm"
               aria-label="清空手机请求"
-              data-tip="清空这里的列表，「网络请求」里的记录会保留"
+              data-tip="清空这里的列表，「网络抓取」里的记录会保留"
               @click="phoneNetwork?.clear()"
-            >
-              <Trash2 :size="14" />
-            </button>
-            <button
-              v-else
-              class="icon-btn-sm"
-              aria-label="清空控制台"
-              data-tip="清空控制台日志"
-              @click="clearConsole"
             >
               <Trash2 :size="14" />
             </button>
           </div>
         </header>
 
+        <div
+          v-if="isLocked && paneTab === 'console'"
+          class="follow-tip"
+        >
+          <span class="follow-text">{{ lockedText }}</span>
+          <template v-if="front?.app === 'com.tencent.mm'">
+            <button
+              type="button"
+              class="chip-btn"
+              popovertarget="wechat-debug-qr"
+            >
+              开启微信调试
+            </button>
+            <div
+              id="wechat-debug-qr"
+              class="qr-panel"
+              popover
+              @toggle="isWechatQrOpen = $event.newState === 'open'"
+            >
+              <QrCode
+                v-if="isWechatQrOpen"
+                :url="wechatDebugUrl"
+              />
+            </div>
+          </template>
+        </div>
+
+        <PhoneDevTools
+          v-show="paneTab === 'console'"
+          :active="active && paneTab === 'console'"
+          :target-id="inspectState.mode === 'cdp' ? inspectState.targetId : null"
+        />
         <PhoneNetwork
           v-show="paneTab === 'network'"
           ref="phoneNetwork"
@@ -468,112 +476,27 @@
           @create="(rule) => emit('create', rule)"
           @open="(id) => emit('openRequest', id)"
         />
-        <div
-          v-show="paneTab === 'console'"
-          ref="consoleListRef"
-          class="console-list"
-        >
-          <div
-            v-if="!filteredLogs.length"
-            class="console-empty"
-          >
-            <template v-if="inspectState.mode === 'cdp'">
-              已连接，页面的日志、警告和异常会显示在这里。
-            </template>
-            <template v-else>
-              {{
-                viewMode === 'screen'
-                  ? '整机画面没有控制台。切换到「网页画面」可以查看网页日志。'
-                  : '在左侧选择手机上的网页后，这里会显示它的日志和报错。'
-              }}
-            </template>
-          </div>
-
-          <div
-            v-for="item in filteredLogs"
-            :key="item.seq"
-            class="log-row"
-            :data-copy="item.text"
-            :class="'is-' + item.level"
-          >
-            <span class="log-mark">{{ levelMark(item.level) }}</span>
-            <span
-              v-if="item.parts"
-              class="log-text"
-            >
-              <template
-                v-for="(part, index) in item.parts"
-                :key="index + ':' + (part.id ?? '')"
-              >
-                <span
-                  v-if="index && !(part.isJoined && item.parts[index - 1].isJoined)"
-                  v-text="' '"
-                />
-                <ObjectTree
-                  v-if="part.id"
-                  :value="part"
-                  :load="loadObject"
-                />
-                <span
-                  v-else
-                  v-text="part.text"
-                />
-              </template>
-            </span>
-            <span
-              v-else
-              class="log-text"
-              v-text="item.text"
-            />
-            <span class="log-meta">
-              <span
-                v-if="item.url"
-                class="log-source"
-              >
-                {{ shortSource(item.url) }}
-              </span>
-              <span class="log-time">{{ formatTime(item.at) }}</span>
-            </span>
-          </div>
-        </div>
-
-        <form
-          v-show="paneTab === 'console'"
-          class="console-input-bar"
-          @submit.prevent="runEval"
-        >
-          <ChevronRight
-            :size="15"
-            class="prompt-icon"
-          />
-          <input
-            v-model="evalText"
-            class="eval-input"
-            type="text"
-            spellcheck="false"
-            :disabled="inspectState.mode !== 'cdp'"
-            :placeholder="
-              inspectState.mode === 'cdp'
-                ? '在手机网页执行 JS，例如 document.title'
-                : '连接手机网页后可执行 JS'
-            "
-            @keydown.up.prevent="historyStep(-1)"
-            @keydown.down.prevent="historyStep(1)"
-          />
-        </form>
       </section>
     </div>
+
+    <PhoneCertDialog
+      v-if="certSerial"
+      :serial="certSerial"
+      :browser="browser"
+      @close="certSerial = ''"
+    />
   </section>
 </template>
 <script lang="ts" setup>
-/** 手机调试全屏工作区：左半区为手机实时同步预览与触控反控，右半区为实时控制台打印与 JS 交互执行。 */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+/** 手机调试全屏工作区：左边是手机整机画面，右边是当前网页的开发者工具和请求列表。 */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeft,
+  ArrowRight,
   ChevronDown,
-  ChevronRight,
   Copy,
   Home,
+  QrCode as QrCodeIcon,
   RefreshCw,
   RotateCw,
   ShieldCheck,
@@ -585,23 +508,32 @@ import {
   Wifi
 } from 'lucide-vue-next'
 import type {
-  UsbConsoleEntryInfo,
   UsbInspectEventInfo,
   UsbInspectStateInfo,
   UsbInspectTargetInfo,
   UsbStatusInfo
 } from '@/module/debug'
 import TraceButton from './TraceButton.vue'
+import PhoneDevTools from './PhoneDevTools.vue'
 import PhoneNetwork from './PhoneNetwork.vue'
+import PhonePagePanel from './PhonePagePanel.vue'
 import type { PhoneAction } from '@/renderer/tool/phone-traffic'
+import { completeUrl } from '@/module/address'
 import type { Rule } from '@/module/rule'
 import { workbench } from '@/renderer/store/workbench'
-import ObjectTree, { type LoadObject } from '@/renderer/component/ObjectTree.vue'
+import NodeHighlight from '@/renderer/component/NodeHighlight.vue'
 import { toast } from '@/renderer/component/Toast'
+import { copy } from '@/renderer/tool/copy'
+import { useNodePick } from '@/renderer/hook/use-node-pick'
+import { usePhoneFollow } from '@/renderer/hook/use-phone-follow'
 import { usePhoneTouch } from '@/renderer/hook/use-phone-touch'
 import { usePhoneVideo } from '@/renderer/hook/use-phone-video'
 import { menu, openDropdown } from '@/renderer/tool/menu'
+import { addHistory } from '@/renderer/tool/phone-history'
 import WindowControls from '@/renderer/component/WindowControls.vue'
+import { adbCommand, adbName } from '@/renderer/tool/platform'
+import PhoneCertDialog from './PhoneCertDialog.vue'
+import QrCode from '@/renderer/component/QrCode.vue'
 
 const props = defineProps<{ active: boolean }>()
 const emit = defineEmits<{
@@ -618,10 +550,12 @@ const isMenuOpen = computed(() => Boolean(menu.value && menu.value.anchor === pr
 const loadingTargets = ref(false)
 const busy = ref(false)
 
-const viewMode = ref<'cdp' | 'screen'>('cdp')
 const targets = ref<UsbInspectTargetInfo[]>([])
-const selectedTargetKey = ref('')
 const phoneUrl = ref('')
+const browsers = ref<{ id: string; name: string }[]>([])
+const browser = ref('')
+const isOpening = ref(false)
+const isQrOpen = ref(false)
 const frameSrc = ref('')
 const videoCanvas = ref<HTMLCanvasElement>()
 /** 当前宽度下出现过的最大画面高度。键盘弹出时画面会变矮，按它计算缩放可以避免预览忽大忽小。 */
@@ -634,10 +568,21 @@ const keepScale = (width: number, height: number) => {
   fullFrame.height = Math.max(fullFrame.height, height)
   frameRatio.value = fullFrame.width / fullFrame.height
 }
-const consoleListRef = ref<HTMLElement>()
+
+/** 可以生成二维码的网址，格式不对或超出二维码容量时为空 */
+const qrUrl = computed(() => {
+  const url = URL.parse(completeUrl(phoneUrl.value.trim()))
+  return url && /^https?:$/.test(url.protocol) && url.href.length <= 2900 ? url.href : ''
+})
+const onFrameWheel = (event: WheelEvent) => {
+  // 滚动后元素位置会变，等鼠标再移动时重新标出。
+  clearNode()
+  touch.onWheel(event)
+}
 
 const inspectState = ref<UsbInspectStateInfo>({
   mode: 'off',
+  isMirroring: false,
   serial: null,
   socket: null,
   targetId: null,
@@ -648,12 +593,6 @@ const inspectState = ref<UsbInspectStateInfo>({
   height: 844
 })
 
-const logs = ref<UsbConsoleEntryInfo[]>([])
-const levelFilter = ref<'all' | 'log' | 'warning' | 'error'>('all')
-const consoleQuery = ref('')
-const evalText = ref('')
-const evalHistory = ref<string[]>([])
-const historyIndex = ref(-1)
 const previewWidth = ref(390)
 
 const paneTab = ref<'console' | 'network'>('console')
@@ -667,21 +606,14 @@ const netKind = ref<(typeof netKinds)[number]['key']>('all')
 const netQuery = ref('')
 const paneTabs = computed(() => [
   { key: 'console' as const, label: '控制台', count: 0 },
-  { key: 'network' as const, label: '网络', count: phoneNetwork.value?.total ?? 0 }
+  { key: 'network' as const, label: '网络抓取', count: phoneNetwork.value?.total ?? 0 }
 ])
-// 整机画面没有控制台内容，直接显示请求。
-watch(viewMode, (mode) => {
-  if (mode === 'screen') paneTab.value = 'network'
-})
-
 /** 在手机画面上做过的操作，与请求按时间排在一起。 */
 const actions = ref<PhoneAction[]>([])
 let actionId = 0
 const addAction = (label: string, at = Date.now()) => {
   actions.value = [...actions.value.slice(-199), { id: ++actionId, label, at }]
 }
-
-const targetKey = (item: UsbInspectTargetInfo) => item.socket + '::' + item.id
 
 const readyDevice = computed(() => {
   const list = usb.value?.devices ?? []
@@ -695,78 +627,8 @@ const unauthorizedDevice = computed(
   () => (usb.value?.devices ?? []).find((d) => d.state === 'unauthorized') ?? null
 )
 
-const levelOptions = computed(() => {
-  const warns = logs.value.filter((l) => l.level === 'warning').length
-  const errors = logs.value.filter((l) => l.level === 'error').length
-  return [
-    { key: 'all' as const, label: '全部', count: 0 },
-    { key: 'log' as const, label: '日志', count: 0 },
-    { key: 'warning' as const, label: '警告', count: warns },
-    { key: 'error' as const, label: '错误', count: errors }
-  ]
-})
-
-const filteredLogs = computed(() => {
-  const q = consoleQuery.value.trim().toLowerCase()
-  return logs.value.filter((item) => {
-    if (levelFilter.value === 'log' && !['log', 'info', 'debug', 'command', 'result'].includes(item.level)) {
-      return false
-    }
-    if (levelFilter.value === 'warning' && item.level !== 'warning') return false
-    if (levelFilter.value === 'error' && item.level !== 'error') return false
-    if (q && !item.text.toLowerCase().includes(q) && !(item.url ?? '').toLowerCase().includes(q)) return false
-    return true
-  })
-})
-
 const stateLabel = (s: string) =>
   s === 'device' ? '已授权' : s === 'unauthorized' ? '待手机确认' : s === 'offline' ? '离线' : s
-
-const levelMark = (level: UsbConsoleEntryInfo['level']) => {
-  if (level === 'command') return '›'
-  if (level === 'result') return '‹'
-  if (level === 'error') return '✕'
-  if (level === 'warning') return '!'
-  return '·'
-}
-
-const shortSource = (url: string) => {
-  try {
-    const idx = url.lastIndexOf('/')
-    const name = idx >= 0 ? url.slice(idx + 1) : url
-    // 网站首页没有文件名，与 Chrome 一样写成 (index)。
-    return !name || name.startsWith(':') ? '(index)' + name : name
-  } catch {
-    return url
-  }
-}
-
-const formatTime = (at: number) =>
-  new Date(at).toLocaleTimeString('zh-CN', {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  })
-
-const scrollConsoleBottom = async () => {
-  await nextTick()
-  const el = consoleListRef.value
-  if (el) el.scrollTop = el.scrollHeight
-}
-
-/** 正在往上翻看日志或展开的对象时，不被新日志拉回底部。 */
-const isAtBottom = () => {
-  const el = consoleListRef.value
-  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 24
-}
-
-const loadObject: LoadObject = async ({ id, range, getter }) => {
-  // 响应式对象不能直接传给主进程，范围需要复制一份。
-  const res = await window.wavelock.debug({ kind: 'usbProps', id, getter, range: range && { ...range } })
-  if (!res.success) return { message: res.message }
-  return { props: res.data.usbProps, value: res.data.usbValue }
-}
 
 const refreshUsb = async () => {
   loadingUsb.value = true
@@ -788,75 +650,67 @@ const refreshUsb = async () => {
   }
 }
 
-const refreshTargets = async (autoAttach = false) => {
+const refreshTargets = async () => {
   const dev = readyDevice.value
   if (!dev || loadingTargets.value) return
   loadingTargets.value = true
   try {
     const res = await window.wavelock.debug({ kind: 'usbTargets', serial: dev.serial })
-    if (res.success && res.data.usbTargets) {
-      targets.value = res.data.usbTargets
-      const currentKey =
-        inspectState.value.socket && inspectState.value.targetId
-          ? inspectState.value.socket + '::' + inspectState.value.targetId
-          : ''
-      if (currentKey && targets.value.some((t) => targetKey(t) === currentKey)) {
-        selectedTargetKey.value = currentKey
-      } else if (targets.value.length) {
-        selectedTargetKey.value = targetKey(targets.value[0])
-        if (autoAttach && viewMode.value === 'cdp') {
-          await attachSelectedTarget()
-        }
-      } else {
-        selectedTargetKey.value = ''
-      }
-    }
+    if (res.success) targets.value = res.data.usbTargets ?? []
   } finally {
     loadingTargets.value = false
   }
 }
 
-const attachSelectedTarget = async () => {
+const attachTarget = async (socket: string, targetId: string) => {
   const dev = readyDevice.value
-  const item = targets.value.find((t) => targetKey(t) === selectedTargetKey.value)
-  if (!dev || !item) return
-  frameSrc.value = ''
+  if (!dev) return
   const res = await window.wavelock.debug({
     kind: 'usbAttach',
     serial: dev.serial,
-    socket: item.socket,
-    targetId: item.id,
+    socket,
+    targetId,
     captureNetwork: inspectState.value.captureNetwork
   })
   if (!res.success) {
     toast(res.message)
-    return
-  }
-  if (res.data.usbInspect) {
+  } else if (res.data.usbInspect) {
     inspectState.value = res.data.usbInspect
     phoneUrl.value = res.data.usbInspect.url
   }
-  if (res.data.usbLogs) {
-    logs.value = res.data.usbLogs
-    void scrollConsoleBottom()
-  }
+  await refreshTargets()
 }
 
-const switchMode = async (mode: 'cdp' | 'screen') => {
-  viewMode.value = mode
+const startScreen = async () => {
   const dev = readyDevice.value
   if (!dev) return
-  frameSrc.value = ''
-  touch.stop()
-  if (mode === 'screen') {
-    const res = await window.wavelock.debug({ kind: 'usbScreen', serial: dev.serial })
-    if (!res.success) toast(res.message)
-    else if (res.data.usbInspect) inspectState.value = res.data.usbInspect
-  } else {
-    await window.wavelock.debug({ kind: 'usbDetach' })
-    await refreshTargets(true)
-  }
+  const res = await window.wavelock.debug({ kind: 'usbScreen', serial: dev.serial })
+  if (!res.success) toast(res.message)
+  else if (res.data.usbInspect) inspectState.value = res.data.usbInspect
 }
+
+/** 微信自带的网页调试开关，用微信打开后生效 */
+const wechatDebugUrl = 'http://debugxweb.qq.com/?inspector=true'
+const isWechatQrOpen = ref(false)
+
+const { front, reset: resetFollow } = usePhoneFollow({
+  serial: () => (props.active ? readyDevice.value?.serial : undefined),
+  onChange: async ({ socket, targetId }) => {
+    // 切到不能调试的 App 时保留原来的网页，跳去授权登录再回来，日志不会丢。
+    if (!socket || !targetId) return
+    const { mode, socket: oldSocket, targetId: oldId } = inspectState.value
+    if (mode === 'cdp' && oldSocket === socket && oldId === targetId) return
+    await attachTarget(socket, targetId)
+  }
+})
+/** 前台 App 不能调试网页 */
+const isLocked = computed(() => front.value?.canDebug === false)
+const lockedText = computed(
+  () =>
+    front.value?.name +
+    ' 没有开放网页调试' +
+    (inspectState.value.mode === 'cdp' ? '，下面仍是之前接入的网页' : '，暂时看不到它的控制台')
+)
 
 const quickConnectProxy = async () => {
   const dev = readyDevice.value
@@ -897,18 +751,8 @@ const disconnectProxy = async () => {
   }
 }
 
-const pushCert = async () => {
-  const dev = readyDevice.value
-  if (!dev) return
-  busy.value = true
-  try {
-    const res = await window.wavelock.debug({ kind: 'usbCert', serial: dev.serial })
-    if (res.success) toast(res.data.usbMessage || '证书已推送到手机')
-    else toast(res.message)
-  } finally {
-    busy.value = false
-  }
-}
+/** 打开证书弹窗时选中的手机，为空时不显示。 */
+const certSerial = ref('')
 
 const rescanDevices = async () => {
   await refreshUsb()
@@ -926,9 +770,9 @@ const showProxyMenu = () => {
         label: '推送证书到手机',
         icon: ShieldCheck,
         disabled: !readyDevice.value || busy.value,
-        run: pushCert
+        run: () => (certSerial.value = readyDevice.value?.serial ?? '')
       },
-      { label: 'Wi-Fi 代理', icon: Wifi, run: () => emit('openDialog', 'lan') }
+      { label: 'Wi-Fi 代理（iPhone）', icon: Wifi, run: () => emit('openDialog', 'lan') }
     ],
     [{ label: '刷新设备', icon: RefreshCw, disabled: busy.value || loadingUsb.value, run: rescanDevices }]
   ])
@@ -941,23 +785,56 @@ const pickAdb = async () => {
 }
 
 const copyCmd = async () => {
-  await navigator.clipboard.writeText('winget install Google.PlatformTools').catch(() => undefined)
+  await navigator.clipboard.writeText(adbCommand).catch(() => undefined)
   toast('已复制安装命令')
 }
 
+const loadBrowsers = async (serial: string) => {
+  const res = await window.wavelock.debug({ kind: 'usbBrowsers', serial })
+  if (!res.success || readyDevice.value?.serial !== serial) return
+  browsers.value = res.data.usbBrowsers ?? []
+  // Chrome 一定能调试，装了就默认用它，否则用手机的默认浏览器。
+  const preferred = browsers.value.find((item) => item.id === 'com.android.chrome') ?? browsers.value[0]
+  if (!browsers.value.some((item) => item.id === browser.value)) browser.value = preferred?.id ?? ''
+}
+watch(
+  () => readyDevice.value?.serial,
+  (serial) => {
+    browsers.value = []
+    if (serial) void loadBrowsers(serial)
+  },
+  { immediate: true }
+)
+
 const openUrlOnPhone = async () => {
   const dev = readyDevice.value
-  if (!dev || !phoneUrl.value.trim()) return
+  if (!dev || !phoneUrl.value.trim() || isOpening.value) return
   addAction('打开网址')
-  const res = await window.wavelock.debug({ kind: 'usbNavigate', serial: dev.serial, url: phoneUrl.value })
-  if (!res.success) {
-    toast(res.message)
-    return
+  isOpening.value = true
+  try {
+    const target = browsers.value.find((item) => item.id === browser.value)
+    const res = await window.wavelock.debug({
+      kind: 'usbNavigate',
+      serial: dev.serial,
+      url: phoneUrl.value,
+      browser: target?.id
+    })
+    if (!res.success) {
+      toast(res.message)
+      return
+    }
+    addHistory(completeUrl(phoneUrl.value.trim()))
+    if (target && !res.data.usbAttached) toast(target.name + ' 没有开放网页调试，只能看画面和经过代理的请求')
+    if (res.data.usbInspect) inspectState.value = res.data.usbInspect
+    await refreshTargets()
+  } finally {
+    isOpening.value = false
   }
-  if (inspectState.value.mode !== 'cdp') {
-    viewMode.value = 'cdp'
-    setTimeout(() => void refreshTargets(true), 1200)
-  }
+}
+
+const handleHistory = (url: string) => {
+  phoneUrl.value = url
+  void openUrlOnPhone()
 }
 
 const reloadPhonePage = () => {
@@ -978,28 +855,6 @@ const toggleCaptureNet = async (event: Event) => {
   if (res.success && res.data.usbInspect) inspectState.value = res.data.usbInspect
 }
 
-const clearConsole = () => {
-  void window.wavelock.debug({ kind: 'usbConsoleClear' })
-}
-
-const runEval = async () => {
-  const code = evalText.value.trim()
-  if (!code) return
-  evalHistory.value.push(code)
-  historyIndex.value = evalHistory.value.length
-  evalText.value = ''
-  const res = await window.wavelock.debug({ kind: 'usbEval', expression: code })
-  if (!res.success) toast(res.message)
-  else void scrollConsoleBottom()
-}
-
-const historyStep = (delta: number) => {
-  if (!evalHistory.value.length) return
-  const next = Math.max(0, Math.min(evalHistory.value.length, historyIndex.value + delta))
-  historyIndex.value = next
-  evalText.value = evalHistory.value[next] ?? ''
-}
-
 const {
   isLive,
   push: pushVideo,
@@ -1009,19 +864,17 @@ const {
   onSize: keepScale,
   onLost: () => {
     const serial = inspectState.value.serial
-    if (serial && inspectState.value.mode === 'screen')
-      void window.wavelock.debug({ kind: 'usbScreen', serial })
+    if (serial && inspectState.value.isMirroring) void window.wavelock.debug({ kind: 'usbScreen', serial })
   }
 })
 
 let inputError = ''
 const touch = usePhoneTouch({
   size: () => inspectState.value,
-  hasWheel: () => inspectState.value.mode === 'cdp',
   onAction: addAction,
   send: (input) => {
-    const { serial, mode } = inspectState.value
-    if (!serial || mode === 'off') return
+    const { serial, isMirroring } = inspectState.value
+    if (!serial || !isMirroring) return
     void window.wavelock.debug({ kind: 'usbInput', serial, ...input }).then((res) => {
       const message = res.success ? '' : res.message
       // 拖动时会连续发送，同一个错误只提示一次。
@@ -1031,7 +884,26 @@ const touch = usePhoneTouch({
   }
 })
 
+const {
+  isPicking,
+  hovered,
+  onMove: onPickMove,
+  onPick,
+  clear: clearNode,
+  setPicking
+} = useNodePick({ size: () => inspectState.value, onError: toast })
+/** 选择元素期间，鼠标只用来查看和选中，不操作手机。 */
+const onFrameDown = (event: PointerEvent) => {
+  if (!isPicking.value) touch.onDown(event)
+}
+const onFrameMove = (event: PointerEvent) => {
+  if (isPicking.value) void onPickMove(event)
+  else touch.onMove(event)
+}
+
 const startResize = (event: PointerEvent) => {
+  // 拖动会经过开发者工具所在的原生图层，不捕获指针就收不到后续事件。
+  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   const startX = event.clientX
   const initial = previewWidth.value
   const onMove = (e: PointerEvent) => {
@@ -1047,10 +919,9 @@ const startResize = (event: PointerEvent) => {
 
 const handleUsbEvent = (event: UsbInspectEventInfo) => {
   if (event.type === 'video') {
-    if (inspectState.value.mode === 'screen') pushVideo(event)
+    if (inspectState.value.isMirroring) pushVideo(event)
   } else if (event.type === 'frame') {
-    // 视频首帧到来前的占位截图可能晚到，不能盖住已有的视频。
-    if (event.mode === 'screen' && isLive.value) return
+    // 收到截图说明视频没有画面，停掉旧视频，否则会一直停在它的最后一帧。
     stopVideo()
     frameSrc.value = event.data
     inspectState.value.width = event.width
@@ -1059,22 +930,17 @@ const handleUsbEvent = (event: UsbInspectEventInfo) => {
   } else if (event.type === 'state') {
     inspectState.value = event.state
     if (event.state.url) phoneUrl.value = event.state.url
-    if (event.state.mode !== 'screen') stopVideo()
-    if (event.state.mode !== 'off') viewMode.value = event.state.mode
-  } else if (event.type === 'console') {
-    const { entry } = event
-    // 重新接入网页后，手机重发的旧日志沿用原来的序号。
-    const index = logs.value.length ? logs.value.findIndex((item) => item.seq === entry.seq) : -1
-    if (index >= 0) {
-      logs.value[index] = entry
-      return
+    if (event.state.mode === 'off') {
+      resetFollow()
     }
-    const isFollowing = isAtBottom()
-    logs.value.push(entry)
-    if (logs.value.length > 500) logs.value.shift()
-    if (isFollowing) void scrollConsoleBottom()
-  } else if (event.type === 'consoleClear') {
-    logs.value = []
+    if (!event.state.isMirroring) {
+      stopVideo()
+      frameSrc.value = ''
+    }
+  } else if (event.type === 'copy') {
+    void copy(event.text)
+  } else if (event.type === 'picking') {
+    setPicking(event.isPicking)
   } else if (event.type === 'error') {
     toast(event.message)
   }
@@ -1084,21 +950,20 @@ const unsubUsb = window.wavelock.onUsb(handleUsbEvent)
 
 watch(
   () => props.active,
-  async (active) => {
-    if (!active) {
-      touch.stop()
-      // 离开页面时停止手机录屏，回来再继续。
-      if (inspectState.value.mode === 'screen') await window.wavelock.debug({ kind: 'usbDetach' })
-      return
-    }
-    await refreshUsb()
-    if (viewMode.value === 'screen') {
-      if (readyDevice.value && props.active) await switchMode('screen')
-      return
-    }
-    // Agent 可能已经接入网页，此时只更新列表，不重新接入。
-    if (readyDevice.value && inspectState.value.mode !== 'screen') {
-      await refreshTargets(inspectState.value.mode === 'off')
+  (active) => active && void refreshUsb(),
+  { immediate: true }
+)
+
+// 只在打开本页时读取手机画面，离开后停止录屏，已接入的网页保持不变。
+watch(
+  () => (props.active ? readyDevice.value?.serial : undefined),
+  (serial) => {
+    touch.stop()
+    if (serial) {
+      void startScreen()
+      void refreshTargets()
+    } else if (inspectState.value.isMirroring) {
+      void window.wavelock.debug({ kind: 'usbScreenStop' })
     }
   },
   { immediate: true }
@@ -1109,24 +974,16 @@ watch(
   () => workbench.state.value?.usb?.serial,
   async (serial) => {
     if (!props.active || serial === usb.value?.active?.serial) return
-    const before = readyDevice.value?.serial
     await refreshUsb()
-    if (!readyDevice.value || readyDevice.value.serial === before) return
-    if (viewMode.value === 'screen') await switchMode('screen')
-    else await refreshTargets(inspectState.value.mode === 'off')
+    if (!inspectState.value.isMirroring) await startScreen()
   }
 )
 
 onMounted(async () => {
-  const st = await window.wavelock.debug({ kind: 'usbInspectState' })
-  if (st.success) {
-    if (st.data.usbInspect && st.data.usbInspect.mode !== 'off') {
-      inspectState.value = st.data.usbInspect
-      if (st.data.usbInspect.url) phoneUrl.value = st.data.usbInspect.url
-      viewMode.value = st.data.usbInspect.mode === 'screen' ? 'screen' : 'cdp'
-    }
-    if (st.data.usbLogs?.length) logs.value = st.data.usbLogs
-  }
+  const res = await window.wavelock.debug({ kind: 'usbInspectState' })
+  if (!res.success || !res.data.usbInspect) return
+  inspectState.value = res.data.usbInspect
+  if (res.data.usbInspect.url) phoneUrl.value = res.data.usbInspect.url
 })
 
 onBeforeUnmount(() => {
@@ -1344,37 +1201,23 @@ onBeforeUnmount(() => {
     max-width: 55%;
   }
 
-  .pane-head {
+  .phone-url-bar {
     display: flex;
     align-items: center;
     flex-shrink: 0;
-    gap: 8px;
-    height: var(--tool-bar);
-    padding: 0 8px 0 12px;
-  }
-
-  .mode-switch {
-    .segments();
-  }
-
-  .mode-btn {
-    .segment();
-  }
-
-  .target-row {
-    display: flex;
-    align-items: center;
-    flex: 1;
-    min-width: 0;
     gap: 2px;
+    height: var(--tool-bar);
+    padding: 0 8px;
+    border-bottom: var(--hairline);
+    anchor-name: --phone-url-bar;
   }
 
-  .target-select {
-    flex: 1;
-    min-width: 0;
+  .browser-select {
+    flex: none;
+    width: auto;
+    max-width: 130px;
     height: 30px;
     padding: 0 9px;
-    overflow: hidden;
     border-radius: 6px;
     font-size: 13px;
     color: var(--text);
@@ -1386,27 +1229,19 @@ onBeforeUnmount(() => {
     }
   }
 
-  .screen-meta {
-    .ellipsis();
-    font-size: 12px;
-    color: var(--muted);
-  }
-
-  .phone-url-bar {
+  .url-field {
+    position: relative;
     display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: 2px;
-    padding: 0 8px 8px;
-    border-bottom: var(--hairline);
+    flex: 1;
+    min-width: 0;
+    margin-inline: 4px;
+    anchor-name: --phone-url-field;
   }
 
   .url-input {
-    flex: 1;
-    min-width: 0;
+    width: 100%;
     height: 30px;
-    padding: 0 10px;
-    margin-inline: 4px;
+    padding: 0 60px 0 10px;
     .quiet-field();
     font: 12px/1 var(--mono);
 
@@ -1415,7 +1250,57 @@ onBeforeUnmount(() => {
     }
   }
 
+  .page-btn,
+  .qr-btn {
+    position: absolute;
+    inset: 3px 3px 3px auto;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    border-radius: 5px;
+    color: var(--muted);
+
+    &:hover:enabled,
+    &:has(+ [popover]:popover-open) {
+      background: var(--hover);
+      color: var(--ink);
+    }
+  }
+
+  .page-btn {
+    right: 29px;
+  }
+
+  // 由按钮打开的原生浮层，点击空白处或按 Esc 会自动收起。
+  .qr-panel {
+    position-area: bottom;
+    margin: 8px 0 0;
+    padding: 6px;
+    border: var(--border);
+    border-radius: 10px;
+    // 深色主题下也保持白底，否则不易扫出。
+    background: #fff;
+    box-shadow: var(--menu-shadow);
+  }
+
+  .follow-tip {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 8px;
+    padding: 8px 16px;
+    border-bottom: var(--hairline);
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .follow-text {
+    flex: 1;
+    min-width: 0;
+  }
+
   .stage {
+    position: relative;
     display: flex;
     justify-content: center;
     flex: 1;
@@ -1424,6 +1309,10 @@ onBeforeUnmount(() => {
     background: var(--soft);
     overflow: hidden;
     container-type: size;
+
+    &.is-picking .phone-frame {
+      cursor: crosshair;
+    }
   }
 
   /* 与 Chrome 设备模式一致，只用细线区分网页和背景，不模拟手机外壳。 */
@@ -1437,6 +1326,21 @@ onBeforeUnmount(() => {
     cursor: pointer;
     user-select: none;
     touch-action: none;
+  }
+
+  .pick-hint {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    padding: 0 12px;
+    border-radius: 6px;
+    background: var(--elevated);
+    box-shadow: var(--menu-shadow);
+    font: 12px/28px var(--body);
+    white-space: nowrap;
+    color: var(--ink);
+    transform: translateX(-50%);
+    pointer-events: none;
   }
 
   .stage-empty {
@@ -1453,12 +1357,6 @@ onBeforeUnmount(() => {
 
     .stage-icon {
       color: var(--subtle);
-    }
-
-    .stage-actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 4px;
     }
   }
 
@@ -1571,115 +1469,17 @@ onBeforeUnmount(() => {
     user-select: none;
   }
 
-  .console-list {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    font: 12px/20px var(--mono);
-  }
-
-  .console-empty {
-    padding: 48px 24px;
-    font: 13px/1.6 var(--body);
-    color: var(--muted);
-    text-align: center;
-  }
-
-  .log-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 4px 12px;
-    border-bottom: var(--hairline);
-    color: var(--ink);
-
-    &.is-warning {
-      background: var(--warning-soft);
-      color: var(--warning);
-    }
-    &.is-error {
-      background: var(--alert);
-      color: var(--danger);
-    }
-    &.is-command {
-      color: var(--accent-ink);
-    }
-    &.is-result {
-      color: var(--muted);
-    }
-  }
-
-  .log-mark {
-    flex-shrink: 0;
-    width: 14px;
-    text-align: center;
-    opacity: 0.75;
-    user-select: none;
-  }
-
-  .log-text {
-    flex: 1;
-    min-width: 0;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  .log-meta {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: 10px;
-    font-size: 11px;
-    color: var(--muted);
-    user-select: none;
-  }
-
-  .log-source {
-    max-width: 160px;
-    .ellipsis();
-  }
-
-  .console-input-bar {
-    display: flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: 8px;
-    height: 38px;
-    padding: 0 12px;
-    border-top: var(--hairline);
-
-    .prompt-icon {
-      color: var(--accent);
-    }
-
-    .eval-input {
-      flex: 1;
-      min-width: 0;
-      height: 100%;
-      font: 12px/1 var(--mono);
-      color: var(--ink);
-
-      &::placeholder {
-        font: 13px/1 var(--body);
-      }
-    }
-  }
-
   .is-spinning {
     animation: spin 0.9s linear infinite;
   }
 
   @container (max-width: 560px) {
-    .net-toggle span,
-    .log-source {
+    .net-toggle span {
       display: none;
     }
   }
 
   @container (max-width: 440px) {
-    .log-meta {
-      display: none;
-    }
     .console-head {
       gap: 8px;
       padding-left: 12px;

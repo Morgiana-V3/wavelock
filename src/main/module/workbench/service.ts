@@ -12,13 +12,16 @@ import type { Destination } from '@/module/export'
 import { problem, getErrorCode } from '@/main/lib/result'
 import { createCapture } from '@/main/module/capture'
 import {
+  createCertCheck,
+  listBrowsers,
   createPhoneAgent,
   createPhonePorts,
+  createPhoneDevTools,
   createUsbInspector,
   createUsbAuto,
   createUsbMobile,
   getAddresses,
-  readWindowsProxy,
+  readSystemProxy,
   type UsbInspectEvent
 } from '@/main/module/mobile'
 import type { BrowserWindow } from 'electron'
@@ -174,11 +177,18 @@ const createWorkbench = async (options: Options) => {
     getProxyPort: () => proxy?.port,
     onNotice: (text) => notify(text)
   })
+  const devTools = createPhoneDevTools({
+    getMainWindow: () => options.getMainWindow?.(),
+    onPicking: (isPicking) => options.onUsbEvent?.({ type: 'picking', isPicking })
+  })
   const usbInspector = createUsbInspector({
     getAdb: usb.requireAdb,
     capture,
     traces,
-    onEvent: (event) => options.onUsbEvent?.(event)
+    onEvent: (event) => {
+      if (event.type === 'state' && event.state.mode !== 'cdp') devTools.close()
+      options.onUsbEvent?.(event)
+    }
   })
   const phonePorts = createPhonePorts({
     runAdb: usb.runAdb,
@@ -186,6 +196,7 @@ const createWorkbench = async (options: Options) => {
       usb.active?.serial === serial &&
       [usb.active.phoneProxyPort, ...usb.active.forwardedPorts].includes(port)
   })
+  const certCheck = createCertCheck({ runAdb: usb.runAdb, issue: () => certificate.issueCheck() })
   const phone = createPhoneAgent({
     ports: phonePorts,
     getStatus: usb.status,
@@ -201,7 +212,7 @@ const createWorkbench = async (options: Options) => {
     onRegisterWindow: options.onRegisterWindow,
     onRequestMainTab: options.onRequestMainTab,
     getPacInfo: async (proxyPort) => {
-      const manual = system.manual ?? (await readWindowsProxy(proxyPort))
+      const manual = system.manual ?? (await readSystemProxy(proxyPort))
       browserPacManual = manual
       if (!manual) return { pacUrl: undefined, upstreamProxy: null }
       browserPacRevision++
@@ -228,7 +239,7 @@ const createWorkbench = async (options: Options) => {
       case 'targets':
         return {
           targets: await checkTargets(
-            options.system.executable,
+            options.system,
             settings.getEffectiveRules(),
             capture.getRequests(),
             proxy?.port ?? settings.port
@@ -247,9 +258,6 @@ const createWorkbench = async (options: Options) => {
         return { pages: settings.engine.pages.inspect(command.id, command.highlight, command.clear) }
       case 'console':
         return { console: settings.engine.pages.read(command.after) }
-      case 'consoleClear':
-        settings.engine.pages.clearLogs()
-        return {}
       case 'directory': {
         const path = command.clear ? undefined : command.path
         const other = command.output ? directory : settings.engine.output?.root
@@ -307,7 +315,7 @@ const createWorkbench = async (options: Options) => {
       }
       case 'lan':
         if (!proxy) throw problem('NO_PROXY', '请先启动本机代理。')
-        await proxy.startLan(command.address, certificate.publicRoot)
+        await proxy.startLan(command.address, certificate.publicRoot, certificate.issueCheck)
         break
       case 'usbStatus':
         return { usb: await usb.status() }
@@ -343,6 +351,15 @@ const createWorkbench = async (options: Options) => {
         const pushed = await usb.pushCertificate(command.serial, certificate.publicRoot())
         return { usb: await usb.status(), usbMessage: pushed.message }
       }
+      case 'usbBrowsers':
+        return { usbBrowsers: await listBrowsers(usb.runAdb, command.serial) }
+      case 'usbCertCheck':
+        return { usbCertCheck: await certCheck.start(command.serial, command.browser) }
+      case 'usbCertState':
+        return { usbCertCheck: certCheck.state }
+      case 'usbCertStop':
+        await certCheck.stop()
+        return {}
       case 'usbTargets': {
         const targets = await usbInspector.listTargets(command.serial)
         return {
@@ -355,6 +372,8 @@ const createWorkbench = async (options: Options) => {
           }))
         }
       }
+      case 'usbFront':
+        return { usbFront: await usbInspector.readFront(command.serial) }
       case 'usbAttach': {
         const res = await usbInspector.attachPage({
           serial: command.serial,
@@ -368,10 +387,17 @@ const createWorkbench = async (options: Options) => {
         const res = await usbInspector.startScreenMirror(command.serial)
         return { usbInspect: res.state, usbLogs: res.logs }
       }
+      case 'usbScreenStop':
+        usbInspector.stopScreen()
+        return { usbInspect: usbInspector.state }
       case 'usbDetach':
         await usbInspector.detach()
         return { usbInspect: usbInspector.state }
       case 'usbNavigate':
+        if (command.browser) {
+          const usbAttached = await usbInspector.openIn(command.serial, command.url, command.browser)
+          return { usbInspect: usbInspector.state, usbLogs: usbInspector.logs, usbAttached }
+        }
         await usbInspector.navigate(command.serial, command.url)
         return { usbInspect: usbInspector.state }
       case 'usbReload':
@@ -390,10 +416,23 @@ const createWorkbench = async (options: Options) => {
           serial: command.serial,
           kind: command.inputKind,
           x: command.x,
-          y: command.y,
-          deltaX: command.deltaX,
-          deltaY: command.deltaY
+          y: command.y
         })
+        return {}
+      case 'usbDevTools': {
+        const wsUrl = usbInspector.pageUrl
+        if (command.bounds && wsUrl)
+          await devTools.show({ wsUrl, isDark: Boolean(command.isDark), bounds: command.bounds })
+        else devTools.hide()
+        return {}
+      }
+      case 'usbDevToolsStill':
+        return { usbStill: await devTools.still() }
+      case 'usbNode':
+        // 网页正在跳转或位置上没有元素时不标出。
+        return { usbNode: await usbInspector.describeNode(command.x, command.y).catch(() => undefined) }
+      case 'usbPick':
+        await devTools.pick((await usbInspector.findNode(command.x, command.y)).id)
         return {}
       case 'usbConsoleClear':
         usbInspector.clearConsole()
@@ -428,7 +467,7 @@ const createWorkbench = async (options: Options) => {
   try {
     if ((await system.restore()) === 'RESTORED') notify('已恢复上次退出前的系统代理。')
   } catch {
-    notify('上次代理设置未能恢复，请检查 Windows 系统代理。')
+    notify('上次代理设置未能恢复，请检查系统代理设置。')
   }
 
   const certificate = await createCertificateService({
@@ -760,7 +799,9 @@ const createWorkbench = async (options: Options) => {
     overrideTimers.clear()
     void traces.dispose()
     external.dispose()
+    devTools.close()
     void usbInspector.dispose().catch(() => undefined)
+    void certCheck.stop()
     usbAuto.stop()
     void usb.cleanup().catch(() => undefined)
     breaks.clear()
@@ -795,6 +836,7 @@ const createWorkbench = async (options: Options) => {
       if (usb.isInUse) tasks.push(usb.cleanup())
       // 窗口关闭后进程很快退出，手机端口映射要在此之前清理完。
       if (phonePorts.size) tasks.push(phonePorts.release())
+      if (certCheck.isActive) tasks.push(certCheck.stop())
       if (usbInspector.isActive) tasks.push(usbInspector.dispose())
       return tasks.length ? Promise.allSettled(tasks).then(() => undefined) : undefined
     }

@@ -111,7 +111,7 @@ const body = page.locator('.view--body-viewer')
 const code = body.locator('code').first()
 const image = body.getByAltText('图片预览')
 try {
-  await button('网络请求').click()
+  await button('网络抓取').click()
   await run({ kind: 'configure', port: 8899, isRecordingAll: true })
   await client.connect(
     new StdioClientTransport({
@@ -193,7 +193,7 @@ try {
   assert.match(await code.textContent(), /^\{"first":"首段"/)
   console.log('17 MiB 正文首尾、分段跳转、原文通过')
   await run({ kind: 'managed', action: 'open', engine: 'embedded', url: url + '/' })
-  await button('网络请求').click()
+  await button('网络抓取').click()
   await pick('/inside.webp')
   await body.getByText('1 × 1 px').waitFor()
   console.log('内置浏览器 WebP 预览通过')

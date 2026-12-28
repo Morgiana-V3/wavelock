@@ -1,7 +1,7 @@
 /**
- * 手机控制台真机联调：对象展开、取值函数、大数组、重新接入不重复和刷新后的提示。
+ * 手机开发者工具真机联调：读取日志和元素树、在画面上标出元素、点击后选中。
  * 需要一台已授权 USB 调试、已解锁且装有 Chrome 的 Android 手机。只操作新开的本机测试页并在结束时关闭。
- * 用法：node test/phone-console-desktop.mjs [主进程入口] [控制台截图路径]，默认使用 out/ 的构建结果。
+ * 用法：node test/phone-console-desktop.mjs [主进程入口] [手机调试页截图路径]，默认使用 out/ 的构建结果。
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -15,15 +15,9 @@ import { _electron as electron } from 'playwright-core'
 const require = createRequire(import.meta.url)
 const adb = (...args) =>
   execFileSync('adb', args, { encoding: 'utf8', timeout: 8000, windowsHide: true }).trim()
-const html = `<!doctype html><meta charset="utf-8"><title>控制台验收</title><script>
-class User{constructor(){this.name='小明';this.tags=['a','b'];this.deep={level:{end:true}}}get age(){return 18}}
-console.log('用户',new User(),42)
-console.log(Array.from({length:250},(_,i)=>i*2))
-console.log('%c样式%c %s','color:red','','完成')
-console.log(new Map([['k',{v:1}]]))
-const event=new Event('boom');console.log(event);console.log('error:'+event)
-console.error(new TypeError('坏了'))
-</script>`
+const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>开发者工具验收</title><style>body{margin:0}#card{height:200px;padding:10px;margin:20px}</style>
+<div id="card" class="box">卡片</div><script>console.log('启动日志')</script>`
 let opened = 0
 const origin = createServer((_request, response) => {
   opened++
@@ -73,56 +67,40 @@ try {
   await until(attach, '没有接入测试页')
   // 直接打开手机页，此时已接入测试页，不会再自动接入其他网页。
   await page.getByRole('button', { name: '手机调试' }).click()
-  const rows = page.locator('.log-row')
-  const row = (text) => rows.filter({ hasText: text })
-  await row('error:[object Event]').waitFor()
-  assert.equal(await rows.count(), 7, '日志条数不对')
-  assert.equal(await row('error:[object Event]').locator('button').count(), 0, '文字不应显示展开箭头')
-  await row('样式 完成').waitFor()
+  /** 在开发者工具里执行代码。all 会同时查找各层组件内部的元素。 */
+  const inTools = (code) =>
+    app.evaluate(({ webContents }, code) => {
+      const tools = webContents.getAllWebContents().find((item) => item.getURL().startsWith('devtools://'))
+      return tools?.executeJavaScript(`(() => {
+        const all = (root, selector) => [...root.querySelectorAll('*')].flatMap((item) => [
+          ...(item.matches(selector) ? [item] : []),
+          ...(item.shadowRoot ? all(item.shadowRoot, selector) : [])
+        ])
+        return ${code}
+      })()`)
+    }, code)
+  await until(
+    () => inTools(`all(document, 'li').some((item) => item.innerText.includes('card'))`).catch(() => false),
+    '开发者工具没有显示元素'
+  )
+  console.log('已验证元素树。')
 
-  const userRow = row('用户')
-  const summary = /用户 User \{name: .小明., tags: Array\(2\), deep: \{…\}\} 42/
-  await until(async () => summary.test((await userRow.innerText()).replace(/\s+/g, ' ')), '对象摘要不对')
-  await userRow.getByRole('button', { name: /^展开 User/ }).click()
-  await userRow.getByRole('button', { name: '展开 deep' }).click()
-  await userRow.getByRole('button', { name: '展开 level' }).click()
-  await userRow.getByText('end: true', { exact: true }).waitFor()
-  await userRow.getByRole('button', { name: '读取 age' }).click()
-  await userRow.getByText('age: 18').waitFor()
-  console.log('已验证逐层展开和点击后读取取值函数。')
-
-  const listRow = rows.nth(1)
-  await listRow.getByRole('button', { name: /^展开 \(250\)/ }).click()
-  await listRow.getByRole('button', { name: '展开 [200 … 249]' }).click()
-  await listRow.getByText('249: 498').waitFor()
-  const eventRow = row('Event {isTrusted')
-  await eventRow.getByRole('button', { name: /^展开 Event/ }).click()
-  await eventRow.getByText("type: 'boom'", { exact: true }).waitFor()
-  const mapRow = row('Map(1)')
-  await mapRow.getByRole('button', { name: /^展开 Map/ }).click()
-  await mapRow.getByRole('button', { name: '展开 [[Entries]]' }).waitFor()
-  assert.match(await row('TypeError: 坏了').innerText(), /TypeError: 坏了\s+at /)
-  if (process.argv[3]) {
-    await listRow.getByRole('button', { name: /^收起 \(250\)/ }).click()
-    await page.locator('.console-list').evaluate((el) => (el.scrollTop = 0))
-    await page.locator('.console-pane').screenshot({ path: process.argv[3] })
-  }
-  console.log('已验证大数组分段、内置对象、Map 和报错堆栈。')
-
-  assert.ok(await attach())
-  await new Promise((resolve) => setTimeout(resolve, 600))
-  assert.equal(await rows.count(), 7, '重新接入后日志重复')
-  await userRow.getByRole('button', { name: /^展开 User/ }).click()
-  await userRow.getByRole('button', { name: '展开 deep' }).waitFor()
-  await page.evaluate(() => window.wavelock.debug({ kind: 'usbReload' }))
-  await until(async () => (await rows.count()) === 14, '刷新后没有新日志')
-  await userRow.first().getByRole('button', { name: '展开 tags' }).click()
-  await userRow.first().getByText('网页已刷新或断开，这个对象不能再展开。').waitFor()
-  await page.getByRole('button', { name: '清空控制台' }).click()
-  assert.ok(await attach())
-  await new Promise((resolve) => setTimeout(resolve, 600))
-  assert.equal(await rows.count(), 0, '清空后重新接入又出现旧日志')
-  console.log('已验证重新接入不重复、刷新后的提示和清空。')
+  await inTools(
+    `all(document, 'button').find((item) => /选择|Select an element/.test((item.ariaLabel ?? '') + item.title)).click()`
+  )
+  await page.locator('.pick-hint').waitFor()
+  const frame = await page.locator('.phone-frame:visible').boundingBox()
+  await page.mouse.move(frame.x + frame.width / 2, frame.y + frame.width / 4)
+  await page.locator('.component--node-highlight').getByText('div#card.box').waitFor()
+  if (process.argv[3]) await page.screenshot({ path: process.argv[3] })
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.locator('.pick-hint').waitFor({ state: 'detached' })
+  await until(
+    () => inTools(`all(document, 'li.selected').some((item) => item.innerText.includes('card'))`),
+    '没有选中元素'
+  )
+  console.log('已验证标出和选中元素。')
 } finally {
   await app.close()
   // 只关闭本次打开的测试页。
@@ -139,4 +117,4 @@ try {
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 }
-console.log('手机控制台真机联调通过。')
+console.log('手机开发者工具真机联调通过。')

@@ -86,6 +86,11 @@ const run = async (kind) => {
     )
     await writeFile(join(root, 'devices.txt'), 'TEST1\tdevice\n')
     await writeFile(join(root, 'log.txt'), '')
+    // 软件跟随手机前台的 App 接入网页。
+    await writeFile(
+      join(root, 'front.txt'),
+      'topResumedActivity=ActivityRecord{1 u0 com.android.chrome/com.google.android.apps.chrome.Main t1}\n0: 1 @chrome_devtools_remote\n'
+    )
     env.PATH = root + ';' + process.env.PATH
     chrome = spawn(
       join(process.env.ProgramFiles, 'Google/Chrome/Application/chrome.exe'),

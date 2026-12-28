@@ -166,12 +166,12 @@ const create = async () => {
   }
 }
 
-/** 只有用户点击「安装并继续」才请求修改 Windows 的信任库。 */
+/** 只有用户点击「安装并继续」才请求修改系统的信任库。 */
 const install = async () => {
   if (!(await create())) return
   const fingerprint = state.value?.https.certificate?.fingerprint
   if (!fingerprint) return
-  stage.value = '等待 Windows 确认…'
+  stage.value = '等待系统确认…'
   try {
     if (!(await runHttps({ kind: 'installCertificate', fingerprint }))) return
     clientFingerprint.value = ''

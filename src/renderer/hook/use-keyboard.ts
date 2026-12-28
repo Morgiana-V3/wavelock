@@ -29,18 +29,13 @@ const useKeyboard = () => {
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === '3') {
       event.preventDefault()
-      workbench.selectTab('console')
-      return
-    }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === '4') {
-      event.preventDefault()
       workbench.selectTab('browser')
       if (!workbench.state.value?.managed) {
         void workbench.run({ kind: 'managed', action: 'open', engine: 'embedded' })
       }
       return
     }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === '5') {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === '4') {
       event.preventDefault()
       workbench.selectTab('mobile')
       return
@@ -53,7 +48,7 @@ const useKeyboard = () => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
       event.preventDefault()
       const { value: tab } = workbench.tab
-      const id = tab === 'network' ? 'request' : tab === 'console' ? 'console' : 'rule'
+      const id = tab === 'network' ? 'request' : 'rule'
       document.querySelector<HTMLInputElement>('#' + id + '-search')?.focus()
     }
   }

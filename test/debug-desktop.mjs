@@ -71,7 +71,7 @@ try {
   await page.getByLabel('资源文本').fill('function FindProxyForURL(url,host){return "DIRECT"}')
   await click('保存')
   await page.waitForFunction(async () => (await window.wavelock.snapshot()).data?.ruleText?.includes('mock'))
-  await click('网络请求')
+  await click('网络抓取')
   await click('网络工具')
   await page.getByLabel('请求网址').fill('http://127.0.0.1:' + origin.address().port + '/check')
   await click('发送')
@@ -90,7 +90,7 @@ try {
   await page.getByText('mock-tail-42', { exact: true }).waitFor()
   await click('手机调试')
   await page.locator('.proxy-more').click()
-  await page.getByRole('menuitem', { name: 'Wi-Fi 代理' }).click()
+  await page.getByRole('menuitem', { name: 'Wi-Fi 代理（iPhone）' }).click()
   await page.getByText('开始配对').waitFor()
   await click('元素检查')
   await page.getByLabel(/在规则里给本机页面加上/).waitFor()
@@ -139,9 +139,11 @@ try {
   await inspector.close()
   await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.destroy(), windowId)
   await click('关闭弹窗')
-  await click('控制台')
-  await page.getByText('page ready', { exact: true }).waitFor()
-  await page.getByText(/event: "loaded", token: "private-example"/).waitFor()
+  await page.waitForFunction(async () => {
+    const reply = await window.wavelock.debug({ kind: 'console' })
+    const text = JSON.stringify(reply.data.console.entries)
+    return text.includes('page ready') && text.includes('private-example')
+  })
   await page.evaluate(() => window.wavelock.run({ kind: 'stopProxy' }))
   const afterSwitch = await page.evaluate(async () => {
     const api = window.wavelock

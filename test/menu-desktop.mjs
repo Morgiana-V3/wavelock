@@ -210,7 +210,7 @@ try {
   await run({ kind: 'startProxy', isAutomatic: true })
   const port = (await snapshot()).proxy.port
   assert.ok(port && port !== 8899)
-  await button('网络请求').click()
+  await button('网络抓取').click()
   assert.deepEqual(await send(port, '/logo.png', null, 'assets.dev.test'), logo)
   await send(port, '/icon.webp?import', null, 'assets.dev.test')
   await send(port, '/empty')
