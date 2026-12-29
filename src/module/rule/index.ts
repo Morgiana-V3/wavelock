@@ -1,5 +1,6 @@
 export { ruleSchema, settingsSchema, mutationSchema, jsonSchema, legacySchema, portSchema } from './dto'
 export type { Rule, Settings, Mutation, Action, Profile } from './dto'
+export { addLogRules, getLogSite, getLogSites } from './log'
 export { getPatterns, getPattern, needsWindow } from './match'
 export { parseEndpoint, parsePattern, parseDestination, formatEndpoint } from './address'
 export {

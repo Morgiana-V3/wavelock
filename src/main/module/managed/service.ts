@@ -13,7 +13,7 @@ import { getErrorCode, problem } from '@/main/lib/result'
 import { type Capture } from '@/main/module/capture'
 import type { TracePort, TraceService } from '@/main/module/trace'
 import { createCdp, type Cdp } from './cdp'
-import { findBrowser, launchBrowser, type Channel } from './chrome'
+import { findBrowser, getCustomPath, launchBrowser, listBrowsers, type Channel } from './chrome'
 import {
   clearEmbeddedProfile,
   createEmbeddedBrowser,
@@ -53,6 +53,8 @@ type Options = {
   getMainWindow?: () => BrowserWindow | undefined
   onRegisterWindow?: (win: BrowserWindow) => () => void
   onRequestMainTab?: () => void
+  /** 电脑默认浏览器的路径，读取不到时为空 */
+  getDefaultBrowser?: () => Promise<string>
   getPacInfo?: (proxyPort: number) => Promise<{ pacUrl?: string; upstreamProxy: string | null }>
 }
 type Page = {
@@ -79,6 +81,8 @@ type Session = {
   child?: ChildProcess
   profile: string
   channel: string
+  /** 本机浏览器的名称 */
+  name?: string
   proxyPort?: number
   upstreamProxy: string | null
   bypass: string[]
@@ -133,7 +137,21 @@ const levelOf = (type: string): Level =>
           : 'log'
 
 const createManagedBrowser = (options: Options) => {
+  const getDefaultPath = async () => (await options.getDefaultBrowser?.().catch(() => '')) ?? ''
+  const browsers = async () => {
+    const list = listBrowsers(await getDefaultPath()).map(({ id, name, isDefault }) => ({
+      id,
+      name,
+      isDefault
+    }))
+    if (!getCustomPath()) return list
+    const { id, name } = findBrowser('external')
+    return [{ id, name, isDefault: false }, ...list]
+  }
   const profilesDir = join(options.directory, 'profiles')
+  /** Chrome 和 Edge 沿用原来的目录。其他浏览器各用一份，避免互相改坏资料。 */
+  const getProfileDir = (profile: string, browser: string) =>
+    join(profilesDir, ['chrome', 'edge', 'custom'].includes(browser) ? profile : profile + '.' + browser)
   const shotsDir = join(options.directory, 'screenshots')
   let session: Session | undefined
   let starting = false
@@ -474,8 +492,6 @@ const createManagedBrowser = (options: Options) => {
       throw problem('INVALID_URL', '只能打开 HTTP 或 HTTPS 地址。')
     starting = true
     try {
-      const profileDir = join(profilesDir, input.profile)
-      await mkdir(profileDir, { recursive: true })
       const pacInfo =
         input.proxyPort && options.getPacInfo ? await options.getPacInfo(input.proxyPort) : undefined
       const useEmbedded =
@@ -484,7 +500,7 @@ const createManagedBrowser = (options: Options) => {
       let target: Session
       if (useEmbedded) {
         if (!options.getMainWindow || !options.onRegisterWindow) {
-          throw problem('NO_BROWSER', '这里不能使用内置浏览器，请改用 Chrome 或 Edge。')
+          throw problem('NO_BROWSER', '这里不能使用内置浏览器，请改用本机浏览器。')
         }
         const embedded = await createEmbeddedBrowser({
           profile: input.profile,
@@ -513,7 +529,12 @@ const createManagedBrowser = (options: Options) => {
         }
         embedded.cdp.onClose(() => cleanup(target))
       } else {
-        const found = findBrowser(input.channel === 'embedded' ? 'auto' : input.channel)
+        const found = findBrowser(
+          input.channel === 'embedded' ? 'auto' : input.channel,
+          await getDefaultPath()
+        )
+        const profileDir = getProfileDir(input.profile, found.id)
+        await mkdir(profileDir, { recursive: true })
         const {
           child,
           input: writer,
@@ -534,7 +555,8 @@ const createManagedBrowser = (options: Options) => {
           engine: 'external',
           child,
           profile: input.profile,
-          channel: found.channel,
+          channel: found.id,
+          name: found.name,
           proxyPort: input.proxyPort,
           upstreamProxy: pacInfo?.upstreamProxy ?? null,
           bypass: input.bypass,
@@ -561,7 +583,7 @@ const createManagedBrowser = (options: Options) => {
             'LAUNCH_FAILED',
             exited
               ? '浏览器启动后立即退出。该资料目录可能已被另一个浏览器窗口占用，请关闭后重试。'
-              : '浏览器没有响应，请检查 Chrome 或 Edge 的安装，或换用另一个。'
+              : found.name + ' 没有响应，可能不支持调试，请换用其他浏览器。'
           )
         }
       }
@@ -1436,7 +1458,11 @@ const createManagedBrowser = (options: Options) => {
       throw problem('INVALID_PROFILE', '资料名只能包含字母、数字、下划线和短横线。')
     if (session?.profile === name) throw problem('PROFILE_IN_USE', '请先关闭使用该资料的调试浏览器。')
     await clearEmbeddedProfile(name).catch(() => undefined)
-    await rm(join(profilesDir, name), { recursive: true, force: true, maxRetries: 3 })
+    const folders = (await readdir(profilesDir).catch(() => [])).filter(
+      (item) => item === name || item.startsWith(name + '.')
+    )
+    for (const item of folders)
+      await rm(join(profilesDir, item), { recursive: true, force: true, maxRetries: 3 })
     return { cleared: name }
   }
 
@@ -1475,10 +1501,10 @@ const createManagedBrowser = (options: Options) => {
     return writeCookiesToCdp(target.cdp, cookies, activePage?.sessionId)
   }
 
-  /** 在内置 Chromium 与外置 Chrome/Edge 之间无缝切换，自动迁移全部 Cookie 与当前页 Storage。 */
+  /** 在内置 Chromium 与本机浏览器之间无缝切换，自动迁移全部 Cookie 与当前页 Storage。 */
   const switchEngine = async (input: {
     target: 'embedded' | 'external'
-    channel?: 'auto' | 'chrome' | 'edge'
+    channel?: Channel
     proxyPort?: number
   }) => {
     const current = session
@@ -1487,8 +1513,10 @@ const createManagedBrowser = (options: Options) => {
     const bypass = current?.bypass ?? []
     if (current && current.engine === input.target) {
       await show()
-      return { cookies: 0, storage: false, channel: current.channel, state: state() }
+      return { cookies: 0, storage: false, name: current.name, state: state() }
     }
+    // 先确认目标浏览器存在，找不到时保留当前会话。
+    if (input.target === 'external') findBrowser(input.channel ?? 'external', await getDefaultPath())
     const exported = current
       ? await exportSessionState(current)
       : { cookies: [], storage: undefined, activeHttpUrl: undefined }
@@ -1497,9 +1525,9 @@ const createManagedBrowser = (options: Options) => {
     const channel: LaunchChannel =
       input.target === 'embedded'
         ? 'embedded'
-        : input.channel === 'chrome' || input.channel === 'edge'
-          ? input.channel
-          : 'external'
+        : !input.channel || input.channel === 'auto'
+          ? 'external'
+          : input.channel
 
     // 先不传 startUrl 启动目标内核，确保 Cookie 先注入再打开页面，避免首次请求因未带登录态被重定向到登录页
     await launch({
@@ -1526,7 +1554,7 @@ const createManagedBrowser = (options: Options) => {
         }
       }
     }
-    return { cookies: syncedCookies, storage: syncedStorage, channel: next.channel, state: state() }
+    return { cookies: syncedCookies, storage: syncedStorage, name: next.name, state: state() }
   }
 
   const refreshProxy = async () => {
@@ -1550,7 +1578,7 @@ const createManagedBrowser = (options: Options) => {
 
   const detach = async () => {
     const target = requireSession()
-    if (!target.embedded) throw problem('NOT_EMBEDDED', '现在已经是本机的 Chrome / Edge。')
+    if (!target.embedded) throw problem('NOT_EMBEDDED', '现在已经是本机浏览器。')
     await target.embedded.detach()
   }
 
@@ -1614,6 +1642,7 @@ const createManagedBrowser = (options: Options) => {
 
   return {
     launch,
+    browsers,
     show,
     close,
     state,

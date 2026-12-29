@@ -39,13 +39,13 @@
 
 ## 调试浏览器
 
-点侧栏 **调试浏览器** 会在 WAVELOCK 里打开浏览器，支持多标签页、右键菜单和开发者工具。`Ctrl+L` 定位到地址栏，`F5` 刷新，`F12` 打开或关闭开发者工具。可以 **分离窗口**，也可以换成本机的 Chrome 或 Edge，Cookie 和登录状态会一起带过去。Agent 用 `wavelock_browser_launch` 打开的是同一个会话，未指定 `page` 时操作用户当前看到的标签页。
+点侧栏 **调试浏览器** 会在 WAVELOCK 里打开浏览器，支持多标签页、右键菜单和开发者工具。`Ctrl+L` 定位到地址栏，按 `↓` 选择历史网址，`F5` 刷新，`F12` 打开或关闭开发者工具。可以 **分离窗口**，也可以换成本机的 Chrome 或 Edge，Cookie 和登录状态会一起带过去。Agent 用 `wavelock_browser_launch` 打开的是同一个会话，未指定 `page` 时操作用户当前看到的标签页。
 
-默认使用 WAVELOCK 内置的浏览器。`channel` 传 `chrome` 或 `edge` 时使用本机安装的浏览器，也可以用环境变量 `WAVELOCK_BROWSER` 指定其他 Chromium 内核浏览器。有些网站可能拒绝在内置浏览器里登录，这时请换成 Chrome 或 Edge：
+默认使用 WAVELOCK 内置的浏览器。`channel` 传 `external` 时使用电脑的默认浏览器，也可以指定 `chrome`、`edge`、`brave`、`vivaldi` 或 `opera`。其他 Chromium 内核浏览器用环境变量 `WAVELOCK_BROWSER` 指定可执行文件。Firefox 和 Safari 不支持 Chromium 调试协议，不能使用；默认浏览器是它们时，改用已安装的其他浏览器。有些网站可能拒绝在内置浏览器里登录，这时请换成 Chrome 或 Edge：
 
 - 资料目录位于应用数据的 `managed-browser/profiles/<profile>`，与日常浏览器隔离，登录态在关闭后保留，便于复测。`wavelock_browser_profiles` 列出，`wavelock_browser_profile_clear` 经确认后删除。
 - 默认使用当前代理规则：代理未运行时按已保存端口自动启动，`localhost` 等本机地址也走规则，不需要安装浏览器扩展。`bypass` 列出直连的主机，例如 `*.example.com`。`useProxy: false` 时直连，只做页面调试。
-- 使用 Chrome 或 Edge 时，通过调试管道（`--remote-debugging-pipe`）控制，不开放调试端口。启动参数不含自动化标记。
+- 使用本机浏览器时，通过调试管道（`--remote-debugging-pipe`）控制，不开放调试端口。启动参数不含自动化标记。
 - 页面请求以 **调试浏览器** 来源记录，包括直连、浏览器缓存、CORS 失败和模拟响应，`source: 'managed'` 可筛选。请求头值、Cookie 和正文完整记录。
 
 页面操作：`page_snapshot` 返回无障碍树，交互元素带 `ref`；`page_click`、`page_fill`、`page_press` 按 `ref`、CSS 选择器或可见文字定位，点击前检查遮挡；`page_wait` 等待元素、文字、地址、加载或网络空闲；`requests_wait` 等待指定请求完成；`page_navigate`、`page_tabs`、`page_viewport`、`page_dialog` 控制页面；`page_screenshot` 保存截图并可内联返回；`page_console` 读取控制台输出和异常；`page_cookies` 返回 Cookie 的名称、域、路径、属性和值。`page_eval` 能读取登录态，每次需要桌面确认。

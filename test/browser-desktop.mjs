@@ -9,6 +9,8 @@ import { _electron as electron } from 'playwright-core'
 
 const require = createRequire(import.meta.url)
 const entry = process.argv[2] ?? '.'
+/** 传入目录时保存截图 */
+const shots = process.argv[3]
 const profile = await mkdtemp(join(tmpdir(), 'wavelock-browser-test-'))
 const html = `<!doctype html><meta charset="utf-8"><title>右键验收</title>
 <style>body{margin:0}a,input,p{position:absolute;left:20px;margin:0}</style>
@@ -138,6 +140,36 @@ try {
   await waitFor('网页回到原位', async () => (await viewLeft()) === left)
   await still.waitFor({ state: 'detached' })
 
+  // 历史网址展开时网页让出位置，选中后重新打开。
+  const historyButton = page.getByRole('button', { name: '历史网址' })
+  const panel = page.locator('.view--url-history')
+  await historyButton.click()
+  await panel.getByRole('button', { name: url, exact: true }).waitFor()
+  await waitFor('历史网址不被网页盖住', async () => (await viewLeft()) !== left)
+  if (shots) await page.screenshot({ path: join(shots, 'history.png') })
+  const visited = hits
+  await panel.getByRole('button', { name: url, exact: true }).click()
+  await waitFor('从历史打开网址', () => hits > visited)
+  await waitFor('网页回到原位', async () => (await viewLeft()) === left)
+  await address.press('ArrowDown')
+  await waitFor('方向键选中历史网址', () =>
+    panel.getByRole('button', { name: url, exact: true }).evaluate((item) => document.activeElement === item)
+  )
+  await page.keyboard.press('Escape')
+  await waitFor('网页回到原位', async () => (await viewLeft()) === left)
+
+  // 换成本机浏览器：主按钮是默认浏览器，其余放在菜单里。
+  const { data } = await page.evaluate(() => window.wavelock.debug({ kind: 'browsers' }))
+  console.log(JSON.stringify(data.browsers))
+  if (data.browsers.length > 1) {
+    await page.getByRole('button', { name: '选择其他浏览器' }).click()
+    await page.getByRole('menuitem', { name: '换成 ' + data.browsers[1].name }).waitFor()
+    await waitFor('菜单不被网页盖住', async () => (await viewLeft()) !== left)
+    if (shots) await page.screenshot({ path: join(shots, 'browsers.png') })
+    await page.keyboard.press('Escape')
+    await waitFor('网页回到原位', async () => (await viewLeft()) === left)
+  }
+
   await page.locator('[data-tip="开发者工具 (F12)"]').click()
   const docked = await waitTools(true)
   assert.equal(await windows(), count, '开发者工具不应另开窗口')
@@ -195,6 +227,20 @@ try {
       url + 'next'
     )
   )
+  // 最后真正换过去再换回来，窗口会短暂出现。
+  for (const item of data.browsers.filter((item) => item.id !== 'custom')) {
+    const reply = await page.evaluate(
+      (channel) =>
+        window.wavelock.run({ kind: 'managed', action: 'switchEngine', engine: 'external', channel }),
+      item.id
+    )
+    assert.ok(reply.success, item.name + JSON.stringify(reply))
+    await page.getByText('正在使用 ' + item.name).waitFor()
+    const back = await page.evaluate(() =>
+      window.wavelock.run({ kind: 'managed', action: 'switchEngine', engine: 'embedded' })
+    )
+    assert.ok(back.success, JSON.stringify(back))
+  }
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ full, docked, windows: count }))
 } finally {

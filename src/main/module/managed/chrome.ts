@@ -1,55 +1,101 @@
-/** 查找本机已安装的 Chrome 或 Edge，并以独立资料目录、显式代理和调试管道启动。 */
+/** 查找本机已安装的 Chromium 内核浏览器，并以独立资料目录、显式代理和调试管道启动。 */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { problem } from '@/main/lib/result'
+import type { BrowserId } from '@/module/browser'
 
-type Channel = 'auto' | 'chrome' | 'edge' | 'external'
+/** external 使用电脑的默认浏览器，默认浏览器不是 Chromium 内核时使用已安装的第一个。 */
+type Channel = 'auto' | 'external' | BrowserId
+type Browser = { id: BrowserId; name: string; path: string }
 
-const candidates = (channel: Channel) => {
+/** Firefox 和 Safari 不支持 Chromium 的调试协议，不在此列。 */
+const known: { id: BrowserId; name: string; win: string[]; mac: string; linux: string[] }[] = [
+  {
+    id: 'chrome',
+    name: 'Google Chrome',
+    win: ['Google/Chrome/Application/chrome.exe'],
+    mac: 'Google Chrome',
+    linux: ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
+  },
+  {
+    id: 'edge',
+    name: 'Microsoft Edge',
+    win: ['Microsoft/Edge/Application/msedge.exe'],
+    mac: 'Microsoft Edge',
+    linux: ['microsoft-edge', 'microsoft-edge-stable']
+  },
+  {
+    id: 'brave',
+    name: 'Brave',
+    win: ['BraveSoftware/Brave-Browser/Application/brave.exe'],
+    mac: 'Brave Browser',
+    linux: ['brave-browser', 'brave']
+  },
+  {
+    id: 'vivaldi',
+    name: 'Vivaldi',
+    win: ['Vivaldi/Application/vivaldi.exe'],
+    mac: 'Vivaldi',
+    linux: ['vivaldi', 'vivaldi-stable']
+  },
+  {
+    id: 'opera',
+    name: 'Opera',
+    win: ['Opera/opera.exe', 'Programs/Opera/opera.exe'],
+    mac: 'Opera',
+    linux: ['opera']
+  }
+]
+
+const getPaths = (item: (typeof known)[number]) => {
   const env = process.env
-  const list: { channel: 'chrome' | 'edge'; path: string }[] = []
-  const add = (kind: 'chrome' | 'edge', ...paths: (string | undefined)[]) => {
-    if (channel !== 'auto' && channel !== 'external' && channel !== kind) return
-    for (const path of paths) if (path) list.push({ channel: kind, path })
-  }
-  if (process.platform === 'win32') {
-    const roots = [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].filter(Boolean) as string[]
-    add('chrome', ...roots.map((root) => join(root, 'Google', 'Chrome', 'Application', 'chrome.exe')))
-    add('edge', ...roots.map((root) => join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe')))
-  } else if (process.platform === 'darwin') {
-    add('chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-    add('edge', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge')
-  } else {
-    add(
-      'chrome',
-      '/usr/bin/google-chrome',
-      '/usr/bin/google-chrome-stable',
-      '/usr/bin/chromium',
-      '/usr/bin/chromium-browser'
+  if (process.platform === 'win32')
+    return [env.PROGRAMFILES, env['PROGRAMFILES(X86)'], env.LOCALAPPDATA].flatMap((root) =>
+      root ? item.win.map((path) => join(root, path)) : []
     )
-    add('edge', '/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable')
-  }
-  return list
+  if (process.platform === 'darwin') return ['/Applications/' + item.mac + '.app/Contents/MacOS/' + item.mac]
+  return item.linux.map((name) => '/usr/bin/' + name)
 }
 
+/** 系统登记的默认浏览器路径。macOS 上是 .app 目录，其他系统是可执行文件。 */
+const isSamePath = (path: string, value: string) => {
+  const [a, b] = [path, value].map((item) => item.replaceAll('\\', '/').replace(/\/$/, '').toLowerCase())
+  return a === b || a!.startsWith(b + '/')
+}
+
+/** 已安装的浏览器，电脑的默认浏览器排在最前。 */
+const listBrowsers = (defaultPath = ''): (Browser & { isDefault: boolean })[] =>
+  known
+    .flatMap((item) => {
+      const path = getPaths(item).find((entry) => existsSync(entry))
+      return path
+        ? { id: item.id, name: item.name, path, isDefault: !!defaultPath && isSamePath(path, defaultPath) }
+        : []
+    })
+    .toSorted((a, b) => Number(b.isDefault) - Number(a.isDefault))
+
 /** WAVELOCK_BROWSER 可指定其他 Chromium 内核浏览器的可执行文件。 */
-const findBrowser = (channel: Channel) => {
-  const custom = process.env.WAVELOCK_BROWSER
-  if (custom && (channel === 'auto' || channel === 'external')) {
+const getCustomPath = () => process.env.WAVELOCK_BROWSER
+
+const findBrowser = (
+  channel: Channel,
+  defaultPath?: string
+): { id: BrowserId | 'custom'; name: string; path: string } => {
+  const isAny = channel === 'auto' || channel === 'external'
+  const custom = getCustomPath()
+  if (custom && isAny) {
     if (!existsSync(custom)) throw problem('NO_BROWSER', 'WAVELOCK_BROWSER 指向的浏览器不存在。')
-    return { channel: 'custom' as const, path: custom }
+    return { id: 'custom', name: basename(custom, '.exe'), path: custom }
   }
-  const found = candidates(channel).find((item) => existsSync(item.path))
+  const found = listBrowsers(defaultPath).find((item) => isAny || item.id === channel)
   if (!found)
     throw problem(
       'NO_BROWSER',
-      channel === 'edge'
-        ? '未找到 Microsoft Edge。'
-        : channel === 'chrome'
-          ? '未找到 Google Chrome。'
-          : '未找到 Chrome 或 Edge。'
+      isAny
+        ? '没有找到可用的浏览器，请安装 Chrome 或 Edge。'
+        : '未找到 ' + known.find((item) => item.id === channel)!.name + '。'
     )
   return found
 }
@@ -110,4 +156,4 @@ const launchBrowser = (options: Launch) => {
 }
 
 export type { Channel }
-export { findBrowser, launchBrowser }
+export { findBrowser, getCustomPath, launchBrowser, listBrowsers }

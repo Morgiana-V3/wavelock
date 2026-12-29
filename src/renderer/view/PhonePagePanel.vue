@@ -56,7 +56,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check } from 'lucide-vue-next'
 import type { UsbInspectTargetInfo } from '@/module/debug'
 import { shortenUrl, splitUrl } from '@/renderer/tool/phone-url'
-import { readHistory } from '@/renderer/tool/phone-history'
+import { readHistory } from '@/renderer/tool/url-history'
 
 type PageItem = {
   key: string
@@ -115,7 +115,7 @@ const handleToggle = (event: ToggleEvent) => {
   isOpen.value = event.newState === 'open'
   if (!isOpen.value) return
   measure()
-  history.value = readHistory()
+  history.value = readHistory('phone')
   emit('open')
 }
 

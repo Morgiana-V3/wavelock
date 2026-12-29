@@ -366,7 +366,7 @@
               class="pane-tab"
               role="tab"
               :aria-selected="paneTab === item.key"
-              @click="paneTab = item.key"
+              @click="selectPane(item.key)"
             >
               {{ item.label }}
               <span
@@ -437,6 +437,14 @@
           class="follow-tip"
         >
           <span class="follow-text">{{ lockedText }}</span>
+          <button
+            v-if="inspectState.mode === 'cdp'"
+            type="button"
+            class="chip-btn"
+            @click="isOldPage = !isOldPage"
+          >
+            {{ isOldPage ? '查看网页日志' : '查看之前的网页' }}
+          </button>
           <template v-if="front?.app === 'com.tencent.mm'">
             <button
               type="button"
@@ -459,9 +467,19 @@
           </template>
         </div>
 
+        <PhoneLogs
+          v-if="isLocked"
+          v-show="paneTab === 'console' && isLogs"
+          ref="phoneLogs"
+          :active="active && paneTab === 'console' && isLogs"
+          :app="front?.name ?? ''"
+          :is-connected="Boolean(usb?.active)"
+          @connect="quickConnectProxy"
+          @check="certSerial = readyDevice?.serial ?? ''"
+        />
         <PhoneDevTools
-          v-show="paneTab === 'console'"
-          :active="active && paneTab === 'console'"
+          v-show="paneTab === 'console' && !isLogs"
+          :active="active && paneTab === 'console' && !isLogs"
           :target-id="inspectState.mode === 'cdp' ? inspectState.targetId : null"
         />
         <PhoneNetwork
@@ -515,6 +533,7 @@ import type {
 } from '@/module/debug'
 import TraceButton from './TraceButton.vue'
 import PhoneDevTools from './PhoneDevTools.vue'
+import PhoneLogs from './PhoneLogs.vue'
 import PhoneNetwork from './PhoneNetwork.vue'
 import PhonePagePanel from './PhonePagePanel.vue'
 import type { PhoneAction } from '@/renderer/tool/phone-traffic'
@@ -529,7 +548,7 @@ import { usePhoneFollow } from '@/renderer/hook/use-phone-follow'
 import { usePhoneTouch } from '@/renderer/hook/use-phone-touch'
 import { usePhoneVideo } from '@/renderer/hook/use-phone-video'
 import { menu, openDropdown } from '@/renderer/tool/menu'
-import { addHistory } from '@/renderer/tool/phone-history'
+import { addHistory } from '@/renderer/tool/url-history'
 import WindowControls from '@/renderer/component/WindowControls.vue'
 import { adbCommand, adbName } from '@/renderer/tool/platform'
 import PhoneCertDialog from './PhoneCertDialog.vue'
@@ -705,12 +724,24 @@ const { front, reset: resetFollow } = usePhoneFollow({
 })
 /** 前台 App 不能调试网页 */
 const isLocked = computed(() => front.value?.canDebug === false)
+/** 前台 App 不能调试时，默认显示由代理读取的网页日志，也可以切回之前接入的网页。 */
+const isOldPage = ref(false)
+const isLogs = computed(() => isLocked.value && !(isOldPage.value && inspectState.value.mode === 'cdp'))
+watch(
+  () => front.value?.app,
+  () => (isOldPage.value = false)
+)
 const lockedText = computed(
   () =>
     front.value?.name +
-    ' 没有开放网页调试' +
-    (inspectState.value.mode === 'cdp' ? '，下面仍是之前接入的网页' : '，暂时看不到它的控制台')
+    ' 不允许使用开发者工具，' +
+    (isLogs.value ? '下面是通过代理读取的网页日志' : '下面仍是之前接入的网页')
 )
+const phoneLogs = ref<InstanceType<typeof PhoneLogs>>()
+const selectPane = (key: 'console' | 'network') => {
+  paneTab.value = key
+  if (key === 'console' && isLogs.value) phoneLogs.value?.suggest()
+}
 
 const quickConnectProxy = async () => {
   const dev = readyDevice.value
@@ -823,7 +854,7 @@ const openUrlOnPhone = async () => {
       toast(res.message)
       return
     }
-    addHistory(completeUrl(phoneUrl.value.trim()))
+    addHistory('phone', completeUrl(phoneUrl.value.trim()))
     if (target && !res.data.usbAttached) toast(target.name + ' 没有开放网页调试，只能看画面和经过代理的请求')
     if (res.data.usbInspect) inspectState.value = res.data.usbInspect
     await refreshTargets()

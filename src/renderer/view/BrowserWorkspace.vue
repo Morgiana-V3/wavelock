@@ -74,12 +74,23 @@
           <button
             v-if="managed.engine === 'embedded'"
             class="chip-btn"
-            data-tip="换成本机的 Chrome / Edge，并带上 Cookie 和登录状态"
+            :data-tip="'换成' + mainTip + '，并带上 Cookie 和登录状态'"
             :disabled="isBusy"
             @click="switchEngine('external')"
           >
             <ArrowUpRight :size="13" />
-            <span>换成 Chrome / Edge</span>
+            <span>换成 {{ mainName }}</span>
+          </button>
+          <button
+            v-if="managed.engine === 'embedded' && browsers.length > 1"
+            class="icon-action is-narrow"
+            aria-label="选择其他浏览器"
+            data-tip="选择其他浏览器"
+            aria-haspopup="menu"
+            :disabled="isBusy"
+            @click="openBrowsers"
+          >
+            <ChevronDown :size="13" />
           </button>
           <button
             v-else
@@ -157,6 +168,7 @@
             placeholder="输入要调试的网址，例如 http://localhost:5173"
             @focus="isEditingUrl = true"
             @blur="isEditingUrl = false"
+            @keydown.down.prevent="urlHistory?.open()"
           />
           <span
             v-if="managed.proxyPort"
@@ -174,6 +186,20 @@
             {{ managed.proxyPort }}
             <template v-if="managed.upstreamProxy">· 含电脑代理</template>
           </span>
+          <button
+            type="button"
+            class="history-btn"
+            popovertarget="browser-url-history"
+            aria-label="历史网址"
+            data-tip="历史网址"
+          >
+            <ChevronDown :size="14" />
+          </button>
+          <UrlHistory
+            id="browser-url-history"
+            ref="urlHistory"
+            @choose="openHistory"
+          />
         </form>
 
         <div class="nav-tools">
@@ -296,7 +322,7 @@
             :disabled="isBusy"
             @click="launch('external')"
           >
-            使用本机 Chrome / Edge
+            使用 {{ mainName }}
           </button>
         </div>
       </div>
@@ -311,6 +337,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ChevronDown,
   Code2,
   ExternalLink,
   Globe,
@@ -320,12 +347,17 @@ import {
   RotateCw,
   X
 } from 'lucide-vue-next'
+import { completeUrl } from '@/module/address'
 import WindowControls from '@/renderer/component/WindowControls.vue'
+import type { BrowserId } from '@/module/browser'
+import type { DebugResult } from '@/module/debug'
 import type { Still } from '@/module/workbench'
 import { workbench } from '@/renderer/store/workbench'
-import { menu } from '@/renderer/tool/menu'
+import { menu, openDropdown } from '@/renderer/tool/menu'
+import { addHistory } from '@/renderer/tool/url-history'
 import { isDevToolsKey } from '@/tool/shortcut'
 import TraceButton from './TraceButton.vue'
+import UrlHistory from './UrlHistory.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -350,14 +382,36 @@ const showNativeSurface = computed(() => {
   return props.surface === 'embedded' ? m.docked : !m.docked
 })
 
-const channelName = computed(() => {
-  const channel = managed.value?.channel ?? ''
-  if (/edge/i.test(channel)) return 'Microsoft Edge'
-  return /chrome/i.test(channel) ? 'Google Chrome' : channel
+/** 本机可以换用的浏览器，第一个是电脑的默认浏览器。默认浏览器不支持时是已安装的其他浏览器。 */
+const browsers = ref<NonNullable<DebugResult['browsers']>>([])
+const mainName = computed(() => browsers.value[0]?.name.replace(/^(Google|Microsoft) /, '') ?? '本机浏览器')
+const channelName = computed(
+  () => browsers.value.find((item) => item.id === managed.value?.channel)?.name ?? '本机浏览器'
+)
+const mainTip = computed(() => {
+  const item = browsers.value[0]
+  return (item?.isDefault ? '电脑的默认浏览器 ' : '') + (item?.name ?? '本机浏览器')
 })
+const loadBrowsers = async () => {
+  const reply = await window.wavelock.debug({ kind: 'browsers' })
+  if (reply.success && reply.data.browsers) browsers.value = reply.data.browsers
+}
+const openBrowsers = (event: MouseEvent) =>
+  openDropdown(event.currentTarget as HTMLElement, '选择其他浏览器', [
+    browsers.value.slice(1).map(({ id, name }) => ({
+      label: '换成 ' + name,
+      run: () => id !== 'custom' && switchEngine('external', id)
+    }))
+  ])
+watch(
+  () => props.active,
+  (active) => active && void loadBrowsers(),
+  { immediate: true }
+)
 
 const viewportRef = ref<HTMLElement>()
 const urlInput = ref<HTMLInputElement>()
+const urlHistory = ref<InstanceType<typeof UrlHistory>>()
 const urlText = ref('')
 const isEditingUrl = ref(false)
 const hasOverlay = ref(false)
@@ -437,7 +491,7 @@ const showStill = async () => {
 const checkOverlays = () => {
   // 有原生模态框或右键菜单弹出时暂时移开底层 WebContentsView，避免原生视图遮挡弹窗。收尾动画播完再移回。
   const openDialog = document.querySelector('dialog[open], .component--dialog.is-leaving')
-  const openMenu = document.querySelector('.component--context-menu')
+  const openMenu = document.querySelector('.component--context-menu, .view--url-history:popover-open')
   const next = Boolean(openDialog || openMenu)
   if (next !== hasOverlay.value) {
     hasOverlay.value = next
@@ -525,7 +579,13 @@ const submitUrl = async () => {
   if (!value) return
   isEditingUrl.value = false
   urlInput.value?.blur()
-  await run({ kind: 'managed', action: 'navigate', url: value })
+  const url = completeUrl(value)
+  if (/^https?:/i.test(url)) addHistory('browser', url)
+  await run({ kind: 'managed', action: 'navigate', url })
+}
+const openHistory = (url: string) => {
+  urlText.value = url
+  void submitUrl()
 }
 const detach = async () => {
   await run({ kind: 'managed', action: 'detach' })
@@ -536,8 +596,8 @@ const dock = () => {
 const focusDetached = () => {
   void run({ kind: 'managed', action: 'show' })
 }
-const switchEngine = async (engine: 'embedded' | 'external') => {
-  await run({ kind: 'managed', action: 'switchEngine', engine })
+const switchEngine = async (engine: 'embedded' | 'external', channel?: BrowserId) => {
+  await run({ kind: 'managed', action: 'switchEngine', engine, channel })
 }
 const launch = async (engine: 'embedded' | 'external') => {
   await run({ kind: 'managed', action: 'open', engine })
@@ -717,6 +777,11 @@ const closeBrowser = async () => {
       color: var(--accent-ink);
     }
 
+    &.is-narrow {
+      width: 20px;
+      margin-left: -4px;
+    }
+
     &.is-danger:hover:enabled {
       background: var(--alert);
       color: var(--danger);
@@ -738,8 +803,9 @@ const closeBrowser = async () => {
     flex: 1;
     min-width: 0;
     height: 30px;
-    padding: 0 6px 0 11px;
+    padding: 0 3px 0 11px;
     .quiet-field();
+    anchor-name: --browser-url-field;
   }
 
   .url-input {
@@ -755,6 +821,22 @@ const closeBrowser = async () => {
     &::placeholder {
       font-family: var(--body);
       color: var(--subtle);
+    }
+  }
+
+  .history-btn {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 24px;
+    height: 22px;
+    border-radius: 5px;
+    color: var(--muted);
+
+    &:hover,
+    &:has(+ [popover]:popover-open) {
+      background: var(--hover);
+      color: var(--ink);
     }
   }
 

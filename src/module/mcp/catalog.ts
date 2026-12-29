@@ -1,6 +1,7 @@
 /** 前台和 stdio 入口共用工具名、参数边界和最低权限。只公开工作台已有的业务动作。 */
 import { z } from 'zod'
 import { limit } from '@/config/limit'
+import { browserIds } from '@/module/browser'
 import { fieldList } from '@/module/response'
 import { exportName } from '@/module/export'
 import { portSchema } from '@/module/rule'
@@ -322,14 +323,14 @@ const tools = {
   browser_launch: tool(
     '启动调试浏览器',
     'write',
-    '打开用户在工作台看到的调试浏览器，资料目录为 profile（默认 default），与日常浏览器隔离。channel 省略时使用 WAVELOCK 内置浏览器，chrome 或 edge 使用本机安装的浏览器。使用当前代理规则（代理未运行时自动启动，localhost 也走规则），省略 url 时打开新标签页，可完成第三方登录，登录态保存在该资料中。用户也可从侧栏「调试浏览器」打开同一个会话。未指定 page 时操作用户当前看到的标签页。bypass 列出直连代理之外的主机，例如 *.example.com。页面请求以 managed 来源记录。',
+    '打开用户在工作台看到的调试浏览器，资料目录为 profile（默认 default），与日常浏览器隔离。channel 省略时使用 WAVELOCK 内置浏览器，external 使用电脑的默认浏览器，也可以指定本机安装的 chrome、edge、brave、vivaldi 或 opera。使用当前代理规则（代理未运行时自动启动，localhost 也走规则），省略 url 时打开新标签页，可完成第三方登录，登录态保存在该资料中。用户也可从侧栏「调试浏览器」打开同一个会话。未指定 page 时操作用户当前看到的标签页。bypass 列出直连代理之外的主机，例如 *.example.com。页面请求以 managed 来源记录。',
     {
       profile: z
         .string()
         .regex(/^[\w-]{1,32}$/)
         .optional(),
       url: url.optional(),
-      channel: z.enum(['embedded', 'auto', 'chrome', 'edge', 'external']).optional(),
+      channel: z.enum(['embedded', 'auto', 'external', ...browserIds]).optional(),
       useProxy: z.boolean().optional(),
       bypass: z
         .array(

@@ -12,6 +12,7 @@ import {
   type Settings
 } from '@/module/rule/dto'
 import { editLine, formatLine, formatRuleText } from '@/module/rule/document'
+import { addLogRules } from '@/module/rule/log'
 import { createEngine } from '@/main/module/engine'
 import { projectRows } from './projection'
 
@@ -245,6 +246,7 @@ const createRuleService = async (
       return saveText(command.text)
     }
     const text = getProfile().ruleText ?? ''
+    if (command.kind === 'addLogRules') return saveText(addLogRules(text, rules, command.sites))
     if (command.kind === 'importRules') {
       return saveText(formatRuleText(command.rules) + (text ? '\n' + text : ''), [...command.rules, ...rules])
     }

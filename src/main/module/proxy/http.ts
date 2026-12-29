@@ -177,6 +177,7 @@ const forwardHttp = async (
       onStyle: (style) => capture.style(id, style),
       pages: context.engine.pages,
       isPhone: context.phone,
+      isUsb: context.isPhone?.(request),
       directory: context.getDirectory?.(),
       method,
       headers,

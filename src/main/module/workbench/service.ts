@@ -55,6 +55,7 @@ type Options = {
   getMainWindow?: () => BrowserWindow | undefined
   onRegisterWindow?: (win: BrowserWindow) => () => void
   onRequestMainTab?: () => void
+  getDefaultBrowser?: () => Promise<string>
   onUsbEvent?: (event: UsbInspectEvent) => void
 }
 
@@ -211,6 +212,7 @@ const createWorkbench = async (options: Options) => {
     getMainWindow: options.getMainWindow,
     onRegisterWindow: options.onRegisterWindow,
     onRequestMainTab: options.onRequestMainTab,
+    getDefaultBrowser: options.getDefaultBrowser,
     getPacInfo: async (proxyPort) => {
       const manual = system.manual ?? (await readSystemProxy(proxyPort))
       browserPacManual = manual
@@ -351,6 +353,8 @@ const createWorkbench = async (options: Options) => {
         const pushed = await usb.pushCertificate(command.serial, certificate.publicRoot())
         return { usb: await usb.status(), usbMessage: pushed.message }
       }
+      case 'browsers':
+        return { browsers: await external.browsers() }
       case 'usbBrowsers':
         return { usbBrowsers: await listBrowsers(usb.runAdb, command.serial) }
       case 'usbCertCheck':
@@ -659,7 +663,7 @@ const createWorkbench = async (options: Options) => {
               channel: command.channel,
               proxyPort: proxy?.port
             })
-            const label = target === 'embedded' ? '内置调试浏览器' : '外部 ' + res.channel
+            const label = target === 'embedded' ? '内置浏览器' : (res.name ?? '本机浏览器')
             const syncParts: string[] = []
             if (res.cookies > 0) syncParts.push(res.cookies + ' 条 Cookie')
             if (res.storage) syncParts.push('当前页 Storage')

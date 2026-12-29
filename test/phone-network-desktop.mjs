@@ -41,6 +41,10 @@ await writeFile(join(root, 'log.txt'), '')
 await plug(true)
 
 const origin = createServer((req, res) => {
+  if (req.url === '/page') {
+    res.writeHead(200, { 'content-type': 'text/html' })
+    return res.end('<html><head></head><body></body></html>')
+  }
   res.writeHead(req.url.includes('missing') ? 404 : 200, { 'content-type': 'application/json' })
   res.end('{"from":"origin"}')
 })
@@ -138,6 +142,72 @@ try {
   assert.equal(await list.locator('.request-row').count(), 0)
   assert.equal((await snapshot()).requests.length, 4, '清空只影响手机页的显示')
   console.log('已验证请求与操作按时间分组、只含手机请求、详情、筛选和清空。')
+
+  await writeFile(
+    join(root, 'front.txt'),
+    'topResumedActivity=ActivityRecord{1 u0 com.tencent.mobileqq/.activity.QQBrowserActivity t1}\n'
+  )
+  await page.getByRole('tab', { name: '控制台' }).click()
+  await page.getByText('QQ 不允许使用开发者工具').waitFor()
+  await page.getByRole('tab', { name: '控制台' }).click()
+  const dialog = page.getByRole('dialog', { name: '读取网页日志' })
+  await dialog.waitFor()
+  if (shots) await page.screenshot({ path: join(shots, 'log-dialog.png') })
+  await dialog.getByRole('button', { name: '取消' }).click()
+  assert.equal((await snapshot()).ruleText, '', '取消后不应修改规则')
+  await page.getByRole('tab', { name: '控制台' }).click()
+  assert.equal(await dialog.count(), 0, '取消过的 App 不应重复弹出')
+
+  const { activeId, ruleRevision } = await snapshot()
+  const rule = 'app.test 127.0.0.1:' + origin.address().port
+  await command({ kind: 'editRules', profileId: activeId, revision: ruleRevision, text: rule })
+  await page.getByRole('button', { name: '设置 HTTPS 范围' }).waitFor()
+  await page.getByRole('button', { name: '添加网页' }).click()
+  assert.ok(await dialog.getByRole('checkbox', { name: 'app.test' }).isChecked())
+  await dialog.getByLabel('其他网页').fill('https://other.test/path?a=1')
+  if (shots) await page.screenshot({ path: join(shots, 'log-sites.png') })
+  await dialog.getByRole('button', { name: '添加到规则' }).click()
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(
+    (await snapshot()).ruleText,
+    ['https://other.test log://phone', rule, 'app.test log://phone'].join('\n')
+  )
+
+  /** 打开网页并回传一条日志，模拟插入网页的脚本。 */
+  const visit = async (text, target) => {
+    const call = (path, options = {}, body = '') =>
+      new Promise((resolve, reject) =>
+        request(
+          {
+            host: '127.0.0.1',
+            port: target,
+            path: 'http://app.test' + path,
+            agent: false,
+            ...options,
+            headers: { host: 'app.test', accept: 'text/html', ...options.headers }
+          },
+          async (res) => resolve(Buffer.concat(await Array.fromAsync(res)).toString())
+        )
+          .on('error', reject)
+          .end(body)
+      )
+    const endpoint = /data-endpoint="([^"]+)"/.exec(await call('/page'))[1]
+    await call(
+      endpoint,
+      { method: 'POST', headers: { origin: 'http://app.test', 'content-type': 'application/json' } },
+      JSON.stringify({ path: '/page', frame: false, nodes: [], entries: [{ level: 'error', text }] })
+    )
+  }
+  await visit('电脑上的报错', port)
+  await visit(
+    '手机上的报错',
+    Number(/ tcp:(\d+)$/.exec((await log()).findLast((line) => / reverse tcp:/.test(line)))[1])
+  )
+  const phoneLogs = page.getByLabel('手机网页日志')
+  await phoneLogs.getByText('手机上的报错').waitFor()
+  assert.equal(await phoneLogs.getByText('电脑上的报错').count(), 0, '只显示手机网页的日志')
+  if (shots) await page.screenshot({ path: join(shots, 'logs.png') })
+  console.log('已验证不能调试的 App 会提示添加 log 规则，并显示手机网页日志。')
 
   await plug(false)
   await until(async () => !(await snapshot()).usb, '拔线后仍显示已接入')

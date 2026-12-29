@@ -6,6 +6,7 @@ import { destinationSchema } from '@/module/export'
 import { fieldCommand, type ResponseEdit } from '@/module/response'
 import { httpsCommand, type HttpsState } from '@/module/https'
 import { limit } from '@/config/limit'
+import { browserIds } from '@/module/browser'
 import { mutationSchema, type Rule } from '@/module/rule'
 import { traceCommand, type Trace, type TraceBody, type TraceState } from '@/module/trace'
 import type { Result } from '@/type/result'
@@ -44,7 +45,7 @@ const commandSchema = z.union([
     url: z.string().max(limit.urlChars).optional(),
     tabId: z.string().max(128).optional(),
     engine: z.enum(['embedded', 'external']).optional(),
-    channel: z.enum(['auto', 'chrome', 'edge']).optional(),
+    channel: z.enum(['auto', ...browserIds]).optional(),
     profile: z
       .string()
       .regex(/^[\w-]{1,32}$/)

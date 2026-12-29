@@ -95,6 +95,9 @@ const launch = async () => {
     legacyPath: join(app.getPath('userData'), 'settings.json'),
     getMaximized: () => !window.isDestroyed() && window.isMaximized(),
     getMainWindow: () => (window.isDestroyed() ? undefined : window),
+    // Linux 没有这个接口，直接使用已安装的浏览器。
+    getDefaultBrowser: async () =>
+      process.platform === 'linux' ? '' : (await app.getApplicationInfoForProtocol('https://')).path,
     onRegisterWindow: (extra) => {
       extraWindows.add(extra)
       const cleanup = () => extraWindows.delete(extra)

@@ -347,7 +347,7 @@ const tabs = [
     ariaLabel: '调试浏览器',
     icon: Globe,
     shortcut: 'Ctrl+3',
-    tip: '打开自动使用当前规则的浏览器，可以分离成窗口，或换成本机的 Chrome / Edge'
+    tip: '打开自动使用当前规则的浏览器，可以分离成窗口，或换成本机浏览器'
   },
   {
     key: 'mobile',

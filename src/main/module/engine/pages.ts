@@ -72,8 +72,8 @@ const createPages = () => {
   let seq = 0
   let floor = 0
   const push = (item: Item, entry: Pick<PageLog, 'level' | 'text' | 'parts' | 'source'>) => {
-    const { id, isPhone } = item.page
-    logs.push({ ...entry, seq: ++seq, at: Date.now(), page: id, name: item.name, isPhone })
+    const { id, isPhone, isUsb } = item.page
+    logs.push({ ...entry, seq: ++seq, at: Date.now(), page: id, name: item.name, isPhone, isUsb })
     if (logs.length > limit.pageLogs + 200) logs = logs.slice(-limit.pageLogs)
   }
   /** 只匹配到全局规则的网页不算，否则日常浏览的网站都会被插入脚本。 */
@@ -103,9 +103,10 @@ const createPages = () => {
     hasPolicy: boolean
     isPage: boolean
     isPhone?: boolean
+    isUsb?: boolean
   }
   /** 返回字符串时放进脚本开头，返回对象时插入网页。 */
-  const open = (plan: Plan, url: URL, { localFile, script, hasPolicy, isPage, isPhone }: Opening) => {
+  const open = (plan: Plan, url: URL, { localFile, script, hasPolicy, isPage, isPhone, isUsb }: Opening) => {
     const route = routeFor(url, plan)
     const isLocal =
       localFile ||
@@ -137,7 +138,7 @@ const createPages = () => {
     const id = randomUUID()
     const path = prefix + randomUUID()
     pages.set(path, {
-      page: { id, origin: url.origin, isPhone, log, weinre, entries: [], nodes: [], at: Date.now() },
+      page: { id, origin: url.origin, isPhone, isUsb, log, weinre, entries: [], nodes: [], at: Date.now() },
       href: url.origin + url.pathname + url.search,
       name: url.host + url.pathname,
       highlight: -1

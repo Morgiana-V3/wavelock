@@ -125,6 +125,7 @@ const run = async (command: Command, onError?: (message: string) => void) => {
       'toggle',
       'delete',
       'importRules',
+      'addLogRules',
       'exportProfile',
       'startProxy',
       'systemProxy'

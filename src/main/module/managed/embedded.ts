@@ -111,7 +111,7 @@ const START_PAGE_HTML = `<!doctype html>
     <div class="chips">
       <span class="chip">自动使用当前规则</span>
       <span class="chip">可以分离成单独的窗口</span>
-      <span class="chip">可以换成 Chrome / Edge</span>
+      <span class="chip">可以换成本机浏览器</span>
     </div>
     <p class="hint">Ctrl+L 地址栏 · F5 刷新 · F12 开发者工具</p>
   </main>

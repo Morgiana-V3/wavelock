@@ -1,4 +1,5 @@
 /** 调试工具 IPC 入参。 */
+import type { BrowserId } from '@/module/browser'
 import { z } from 'zod'
 import type { Mobile } from '@/module/workbench'
 const id = z.string().uuid()
@@ -81,6 +82,7 @@ const debugInput = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('usbDisconnect') }),
   z.object({ kind: z.literal('usbCert'), serial: z.string().min(1).max(128) }),
+  z.object({ kind: z.literal('browsers') }),
   z.object({ kind: z.literal('usbBrowsers'), serial: z.string().min(1).max(128) }),
   z.object({
     kind: z.literal('usbCertCheck'),
@@ -186,6 +188,8 @@ type PageState = {
   frame?: boolean
   /** 由 Wi-Fi 手机打开 */
   isPhone?: boolean
+  /** 由数据线连接的手机打开 */
+  isUsb?: boolean
   log?: string
   weinre?: string
   at: number
@@ -214,6 +218,8 @@ type PageLog = {
   name: string
   /** 由 Wi-Fi 手机打开的网页 */
   isPhone?: boolean
+  /** 由数据线连接的手机打开的网页 */
+  isUsb?: boolean
 }
 type PageConsole = {
   /** 仍然打开的网页数 */
@@ -340,6 +346,8 @@ type UsbCertCheckInfo = {
   results: { app: string; status: 'trusted' | 'untrusted' | 'unknown'; at: number }[]
 }
 type DebugResult = {
+  /** 调试浏览器可以换用的本机浏览器，默认使用第一个 */
+  browsers?: { id: BrowserId | 'custom'; name: string; isDefault: boolean }[]
   usbBrowsers?: { id: string; name: string }[]
   /** 指定的浏览器没有开放网页调试时为 false */
   usbAttached?: boolean

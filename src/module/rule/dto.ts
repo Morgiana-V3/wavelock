@@ -148,6 +148,18 @@ const mutationSchema = z.union([
   z.object({ kind: z.literal('save'), rule: ruleSchema }),
   z.object({ kind: z.enum(['delete', 'toggle']), id: z.string().uuid() }),
   z.object({ kind: z.literal('importRules'), rules: z.array(ruleSchema).min(1).max(limit.rules) }),
+  z.object({
+    kind: z.literal('addLogRules'),
+    sites: z
+      .array(
+        z
+          .string()
+          .max(300)
+          .refine((site) => /[a-z]/i.test(site) && parsePattern(site)?.site === site && !site.includes('*'))
+      )
+      .min(1)
+      .max(limit.rules)
+  }),
   z.object({ kind: z.literal('createProfile'), name: profileName, isCopy: z.boolean() }),
   z.object({ kind: z.literal('renameProfile'), name: profileName }),
   z.object({ kind: z.enum(['selectProfile', 'deleteProfile']), id: z.string().uuid() }),

@@ -34,6 +34,7 @@ type Input = Options & {
   output?: Output
   pages?: Pages
   isPhone?: boolean
+  isUsb?: boolean
   onStyle?: (style: Traffic['style']) => void
   request?: IncomingMessage
 }
@@ -268,7 +269,8 @@ const send = async (url: URL, input: Input): Promise<Reply> => {
           script,
           hasPolicy: !!headers['content-security-policy'],
           isPage: isPageRequest(input.headers),
-          isPhone: input.isPhone
+          isPhone: input.isPhone,
+          isUsb: input.isUsb
         })
       : undefined
     const tag = typeof opened === 'string' ? opened : undefined
